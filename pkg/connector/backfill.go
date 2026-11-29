@@ -35,12 +35,13 @@ var (
 
 const missingDataRetries = 2
 
-func retryMissingData[T any](ctx context.Context, logMsg string, fetch func() (T, error)) (T, error) {
+func retryMissingData[T any](ctx context.Context, logMsg string, retriesLeft *int, fetch func() (T, error)) (T, error) {
 	for attempt := 0; ; attempt++ {
 		resp, err := fetch()
-		if attempt >= missingDataRetries || !errors.Is(err, linkedingo.ErrMissingGraphQLData) {
+		if *retriesLeft <= 0 || !errors.Is(err, linkedingo.ErrMissingGraphQLData) {
 			return resp, err
 		}
+		*retriesLeft--
 		now := time.Now()
 		retryIn := now.Truncate(time.Minute).Add(time.Minute).Sub(now) + time.Second
 		zerolog.Ctx(ctx).Warn().Err(err).
@@ -72,8 +73,9 @@ func (l *LinkedInClient) FetchMessages(ctx context.Context, fetchParams bridgev2
 
 	convURN := linkedingo.NewURN(fetchParams.Portal.ID)
 	var messages []linkedingo.Message
+	messageRetries := missingDataRetries
 	if fetchParams.Cursor != "" {
-		msgs, err := retryMissingData(ctx, "LinkedIn returned no messages, retrying after the per-minute limit resets", func() (*linkedingo.CollectionResponse[linkedingo.MessageMetadata, linkedingo.Message], error) {
+		msgs, err := retryMissingData(ctx, "LinkedIn returned no messages, retrying after the per-minute limit resets", &messageRetries, func() (*linkedingo.CollectionResponse[linkedingo.MessageMetadata, linkedingo.Message], error) {
 			return l.client.GetMessagesWithPrevCursor(ctx, convURN, string(fetchParams.Cursor), fetchParams.Count)
 		})
 		if err != nil {
@@ -88,7 +90,7 @@ func (l *LinkedInClient) FetchMessages(ctx context.Context, fetchParams bridgev2
 		if !fetchParams.Forward && fetchParams.AnchorMessage != nil {
 			before = fetchParams.AnchorMessage.Timestamp
 		}
-		msgs, err := retryMissingData(ctx, "LinkedIn returned no messages, retrying after the per-minute limit resets", func() (*linkedingo.CollectionResponse[linkedingo.MessageMetadata, linkedingo.Message], error) {
+		msgs, err := retryMissingData(ctx, "LinkedIn returned no messages, retrying after the per-minute limit resets", &messageRetries, func() (*linkedingo.CollectionResponse[linkedingo.MessageMetadata, linkedingo.Message], error) {
 			return l.client.GetMessagesBefore(ctx, convURN, before, fetchParams.Count)
 		})
 		if err != nil {
@@ -111,6 +113,7 @@ func (l *LinkedInClient) FetchMessages(ctx context.Context, fetchParams bridgev2
 	l.conversationStateLock.Unlock()
 
 	var skippedRecalled bool
+	reactorRetries := missingDataRetries
 	for _, msg := range messages {
 		log := log.With().Stringer("entity_urn", msg.EntityURN).Logger()
 		ctx := log.WithContext(ctx)
@@ -154,7 +157,7 @@ func (l *LinkedInClient) FetchMessages(ctx context.Context, fetchParams bridgev2
 		}
 
 		for _, rs := range msg.ReactionSummaries {
-			reactors, err := retryMissingData(ctx, "LinkedIn returned no reactors, retrying after the per-minute limit resets", func() (*linkedingo.CollectionResponse[any, linkedingo.MessagingParticipant], error) {
+			reactors, err := retryMissingData(ctx, "LinkedIn returned no reactors, retrying after the per-minute limit resets", &reactorRetries, func() (*linkedingo.CollectionResponse[any, linkedingo.MessagingParticipant], error) {
 				return l.client.GetReactors(ctx, msg.EntityURN, rs.Emoji)
 			})
 			if err != nil {
