@@ -24,6 +24,7 @@ import (
 
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/l10n"
+	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/bridgev2"
 
 	"go.mau.fi/mautrix-linkedin/pkg/linkedingo"
@@ -202,7 +203,7 @@ func (p *PasswordLogin) appApprovalStep() *bridgev2.LoginStep {
 
 func (p *PasswordLogin) Wait(ctx context.Context) (*bridgev2.LoginStep, error) {
 	if p.checkpoint == nil || p.browser != nil || p.checkpoint.Kind() != linkedingo.PasswordCheckpointApp {
-		return nil, ErrLoginUnknown
+		return nil, ErrLoginUnknown.WithLoginErrorKind(mautrix.LoginErrorKindInternal)
 	}
 	session, err := p.checkpoint.WaitForApp(ctx)
 	if ctx.Err() != nil {
@@ -216,7 +217,7 @@ func (p *PasswordLogin) Wait(ctx context.Context) (*bridgev2.LoginStep, error) {
 
 func (p *PasswordLogin) CancelStep(ctx context.Context) (*bridgev2.LoginStep, error) {
 	if p.checkpoint == nil || p.browser != nil || p.checkpoint.Kind() != linkedingo.PasswordCheckpointApp {
-		return nil, ErrLoginUnknown
+		return nil, ErrLoginUnknown.WithLoginErrorKind(mautrix.LoginErrorKindInternal)
 	}
 	return p.appMethodStep(), nil
 }
@@ -296,7 +297,7 @@ func (p *PasswordLogin) handleLoginError(ctx context.Context, err error) (*bridg
 
 func (p *PasswordLogin) complete(ctx context.Context, session *linkedingo.PasswordLoginSession) (*bridgev2.LoginStep, error) {
 	if session == nil || session.Cookies == nil {
-		return nil, ErrLoginUnknown
+		return nil, ErrLoginUnknown.WithLoginErrorKind(mautrix.LoginErrorKindInternal)
 	}
 	return p.main.completeLinkedInLogin(ctx, p.user, session.Cookies, "", "", session.BrowserHeaders)
 }
@@ -321,7 +322,7 @@ func (p *PasswordLogin) fallbackStep(instructions l10n.Message) *bridgev2.LoginS
 
 func (p *PasswordLogin) SubmitCookies(ctx context.Context, cookies map[string]string) (*bridgev2.LoginStep, error) {
 	if p.browser == nil {
-		return nil, ErrLoginUnknown
+		return nil, ErrLoginUnknown.WithLoginErrorKind(mautrix.LoginErrorKindInternal)
 	}
 	return p.browser.SubmitCookies(ctx, cookies)
 }

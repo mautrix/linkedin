@@ -22,7 +22,9 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/rs/zerolog"
 	"go.mau.fi/util/l10n"
+	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/database"
 	"maunium.net/go/mautrix/bridgev2/networkid"
@@ -161,7 +163,9 @@ func (c *CookieLogin) Start(ctx context.Context) (*bridgev2.LoginStep, error) {
 func (c *CookieLogin) SubmitCookies(ctx context.Context, cookies map[string]string) (*bridgev2.LoginStep, error) {
 	jar, err := linkedingo.NewJarFromCookieHeader(cookies[CookieLoginCookieHeaderField])
 	if err != nil {
-		return nil, err
+		zerolog.Ctx(ctx).Err(err).Msg("Failed to parse submitted LinkedIn cookies")
+		return nil, bridgev2.RespError(mautrix.MInvalidParam.WithMessage("No valid LinkedIn cookies were provided. Please log in again and export a fresh set.")).
+			WithLoginErrorKind(mautrix.LoginErrorKindUserInput)
 	}
 
 	pageInstance := cookies[CookieLoginXLIPageInstanceField]

@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"maunium.net/go/mautrix"
 	"maunium.net/go/mautrix/bridgev2"
 
 	"go.mau.fi/mautrix-linkedin/pkg/linkedingo"
@@ -28,19 +29,22 @@ import (
 
 var (
 	ErrLoginBadCookies = bridgev2.RespError{
-		ErrCode:    "FI.MAU.LINKEDIN.BAD_COOKIES",
-		Err:        "LinkedIn rejected those cookies. Please log in again and export a fresh set.",
-		StatusCode: http.StatusUnauthorized,
+		ErrCode:        "FI.MAU.LINKEDIN.BAD_COOKIES",
+		Err:            "LinkedIn rejected those cookies. Please log in again and export a fresh set.",
+		StatusCode:     http.StatusUnauthorized,
+		LoginErrorKind: mautrix.LoginErrorKindUserInput,
 	}
 	ErrLoginBlocked = bridgev2.RespError{
-		ErrCode:    "FI.MAU.LINKEDIN.LOGIN_BLOCKED",
-		Err:        "LinkedIn blocked the sign-in attempt. Open LinkedIn in a browser, complete any checks it shows, then try again.",
-		StatusCode: http.StatusForbidden,
+		ErrCode:        "FI.MAU.LINKEDIN.LOGIN_BLOCKED",
+		Err:            "LinkedIn blocked the sign-in attempt. Open LinkedIn in a browser, complete any checks it shows, then try again.",
+		StatusCode:     http.StatusForbidden,
+		LoginErrorKind: mautrix.LoginErrorKindRemoteLimit,
 	}
 	ErrLoginRateLimited = bridgev2.RespError{
-		ErrCode:    "FI.MAU.LINKEDIN.RATE_LIMITED",
-		Err:        "LinkedIn is rate limiting the sign-in. Please wait a few minutes and try again.",
-		StatusCode: http.StatusBadRequest,
+		ErrCode:        "FI.MAU.LINKEDIN.RATE_LIMITED",
+		Err:            "LinkedIn is rate limiting the sign-in. Please wait a few minutes and try again.",
+		StatusCode:     http.StatusBadRequest,
+		LoginErrorKind: mautrix.LoginErrorKindRemoteLimit,
 	}
 	ErrLoginUnavailable = bridgev2.RespError{
 		ErrCode:    "FI.MAU.LINKEDIN.LOGIN_UNAVAILABLE",
