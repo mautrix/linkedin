@@ -32,6 +32,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf16"
 
 	"golang.org/x/net/html"
 )
@@ -108,7 +110,6 @@ func visitLoginHydration(body []byte, visit func(id string, value any)) error {
 			var chunks []string
 			decoder := json.NewDecoder(strings.NewReader(strings.TrimSpace(text[1:])))
 			if decoder.Decode(&chunks) != nil {
-				// LinkedIn also writes the chunks as single-quoted JavaScript string literals, which aren't JSON.
 				var ok bool
 				chunks, ok = parseJSStringArray(strings.TrimSpace(text[1:]))
 				if !ok {
@@ -483,8 +484,6 @@ func (e *loginEncryption) encrypt(value string) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(token), nil
 }
 
-// parseJSStringArray parses a JavaScript array literal that only contains string literals,
-// in single or double quotes.
 func parseJSStringArray(src string) ([]string, bool) {
 	src = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(src), ";"))
 	if len(src) < 2 || src[0] != '[' || src[len(src)-1] != ']' {
@@ -497,7 +496,6 @@ func parseJSStringArray(src string) ([]string, bool) {
 			i++
 		}
 		if i == len(src) {
-			// Either an empty array or a trailing comma.
 			return out, true
 		}
 		quote := src[i]
@@ -550,9 +548,21 @@ func parseJSStringArray(src string) ([]string, bool) {
 					return nil, false
 				}
 				i += digits
-				sb.WriteRune(rune(code))
+				r := rune(code)
+				if esc == 'u' && utf16.IsSurrogate(r) && i+6 <= len(src) && src[i] == '\\' && src[i+1] == 'u' {
+					if low, err := strconv.ParseUint(src[i+2:i+6], 16, 32); err == nil {
+						if pair := utf16.DecodeRune(r, rune(low)); pair != unicode.ReplacementChar {
+							r = pair
+							i += 6
+						}
+					}
+				}
+				sb.WriteRune(r)
+			case '\r':
+				if i < len(src) && src[i] == '\n' {
+					i++
+				}
 			case '\n':
-				// Line continuation
 			default:
 				sb.WriteByte(esc)
 			}
