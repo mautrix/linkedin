@@ -61,6 +61,7 @@ func (l *LinkedInClient) deleteURN(ctx context.Context, urn linkedingo.URN) {
 
 func (l *LinkedInClient) handleConversations(ctx context.Context, convs []linkedingo.Conversation, synced *int, handled *[]<-chan struct{}) (limitReached bool) {
 	log := zerolog.Ctx(ctx)
+	unreadThreshold := time.Duration(l.main.Bridge.Config.Backfill.UnreadHoursThreshold) * time.Hour
 
 	for _, conv := range convs {
 		if slices.Contains(conv.Categories, "SPAM") {
@@ -124,6 +125,8 @@ func (l *LinkedInClient) handleConversations(ctx context.Context, convs []linked
 			log.Debug().Msg("User not in chat")
 			continue
 		}
+		chatInfo.UserLocal.DoneOnCreate = unreadThreshold > 0 && !conv.LastActivityAt.IsZero() &&
+			time.Since(conv.LastActivityAt.Time) > unreadThreshold && !slices.Contains(conv.Categories, "STARRED")
 		var handledCh chan struct{}
 		if handled != nil {
 			waitForHandle := meta.CreatePortal && l.main.Bridge.Config.PortalCreateFilter.ShouldAllow(l.userLogin.ID, portalKey)
