@@ -37,6 +37,7 @@ var _ bridgev2.NetworkConnector = (*LinkedInConnector)(nil)
 var _ bridgev2.TransactionIDGeneratingNetwork = (*LinkedInConnector)(nil)
 
 func (l *LinkedInConnector) Init(bridge *bridgev2.Bridge) {
+	initCapsOnce.Do(initCaps)
 	l.Bridge = bridge
 }
 

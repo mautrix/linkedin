@@ -19,6 +19,7 @@ package connector
 import (
 	"context"
 	"strings"
+	"sync"
 	"time"
 
 	"go.mau.fi/util/ffmpeg"
@@ -50,7 +51,7 @@ func (*LinkedInConnector) GetCapabilities() *bridgev2.NetworkGeneralCapabilities
 }
 
 func (*LinkedInConnector) GetBridgeInfoVersion() (info, capabilities int) {
-	return 1, 12
+	return 1, 13
 }
 
 const MaxTextLength = 8000
@@ -64,7 +65,7 @@ func supportedIfFFmpeg() event.CapabilitySupportLevel {
 }
 
 func capID() string {
-	base := "fi.mau.linkedin.capabilities.2026_11_09"
+	base := "fi.mau.linkedin.capabilities.2026_12_04"
 	if ffmpeg.Supported() {
 		return base + "+ffmpeg"
 	}
@@ -92,53 +93,59 @@ var formattingCaps = event.FormattingFeatureMap{
 	event.FmtHeaders:            event.CapLevelDropped,
 }
 
-var fileCaps = event.FileFeatureMap{
-	event.MsgImage: {
-		MimeTypes: map[string]event.CapabilitySupportLevel{
-			"image/gif":  event.CapLevelFullySupported,
-			"image/jpeg": event.CapLevelFullySupported,
-			"image/png":  event.CapLevelFullySupported,
-			"image/webp": event.CapLevelFullySupported,
+var fileCaps event.FileFeatureMap
+
+var initCapsOnce sync.Once
+
+func initCaps() {
+	fileCaps = event.FileFeatureMap{
+		event.MsgImage: {
+			MimeTypes: map[string]event.CapabilitySupportLevel{
+				"image/gif":  event.CapLevelFullySupported,
+				"image/jpeg": event.CapLevelFullySupported,
+				"image/png":  event.CapLevelFullySupported,
+				"image/webp": event.CapLevelFullySupported,
+			},
+			Caption:          event.CapLevelFullySupported,
+			MaxCaptionLength: MaxTextLength,
+			MaxSize:          MaxFileSize,
 		},
-		Caption:          event.CapLevelFullySupported,
-		MaxCaptionLength: MaxTextLength,
-		MaxSize:          MaxFileSize,
-	},
-	event.MsgVideo: {
-		MimeTypes: map[string]event.CapabilitySupportLevel{
-			"video/mp4":       event.CapLevelFullySupported,
-			"video/quicktime": event.CapLevelFullySupported,
+		event.MsgVideo: {
+			MimeTypes: map[string]event.CapabilitySupportLevel{
+				"video/mp4":       event.CapLevelFullySupported,
+				"video/quicktime": event.CapLevelFullySupported,
+			},
+			Caption:          event.CapLevelFullySupported,
+			MaxCaptionLength: MaxTextLength,
+			MaxSize:          MaxFileSize,
 		},
-		Caption:          event.CapLevelFullySupported,
-		MaxCaptionLength: MaxTextLength,
-		MaxSize:          MaxFileSize,
-	},
-	event.MsgFile: {
-		MimeTypes: map[string]event.CapabilitySupportLevel{
-			"*/*": event.CapLevelFullySupported,
+		event.MsgFile: {
+			MimeTypes: map[string]event.CapabilitySupportLevel{
+				"*/*": event.CapLevelFullySupported,
+			},
+			Caption:          event.CapLevelFullySupported,
+			MaxCaptionLength: MaxTextLength,
+			MaxSize:          MaxFileSize,
 		},
-		Caption:          event.CapLevelFullySupported,
-		MaxCaptionLength: MaxTextLength,
-		MaxSize:          MaxFileSize,
-	},
-	event.CapMsgGIF: {
-		MimeTypes: map[string]event.CapabilitySupportLevel{
-			"image/gif": event.CapLevelFullySupported,
+		event.CapMsgGIF: {
+			MimeTypes: map[string]event.CapabilitySupportLevel{
+				"image/gif": event.CapLevelFullySupported,
+			},
+			Caption:          event.CapLevelFullySupported,
+			MaxCaptionLength: MaxTextLength,
+			MaxSize:          MaxFileSize,
 		},
-		Caption:          event.CapLevelFullySupported,
-		MaxCaptionLength: MaxTextLength,
-		MaxSize:          MaxFileSize,
-	},
-	event.CapMsgVoice: {
-		MimeTypes: map[string]event.CapabilitySupportLevel{
-			"audio/ogg": supportedIfFFmpeg(),
-			"audio/mp4": event.CapLevelFullySupported,
+		event.CapMsgVoice: {
+			MimeTypes: map[string]event.CapabilitySupportLevel{
+				"audio/ogg": supportedIfFFmpeg(),
+				"audio/mp4": event.CapLevelFullySupported,
+			},
+			Caption:          event.CapLevelFullySupported,
+			MaxCaptionLength: MaxTextLength,
+			MaxSize:          MaxFileSize,
+			MaxDuration:      ptr.Ptr(jsontime.S(1 * time.Minute)),
 		},
-		Caption:          event.CapLevelFullySupported,
-		MaxCaptionLength: MaxTextLength,
-		MaxSize:          MaxFileSize,
-		MaxDuration:      ptr.Ptr(jsontime.S(1 * time.Minute)),
-	},
+	}
 }
 
 var stateCaps = event.StateFeatureMap{
