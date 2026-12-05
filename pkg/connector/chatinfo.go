@@ -169,6 +169,7 @@ func (l *LinkedInClient) conversationToChatInfo(conv linkedingo.Conversation) (c
 		TotalMemberCount: len(conv.ConversationParticipants),
 		MemberMap:        map[networkid.UserID]bridgev2.ChatMember{},
 		PowerLevels: &bridgev2.PowerLevelOverrides{
+			EventsDefault: ptr.Ptr(0),
 			Events: map[event.Type]int{
 				event.StateRoomName: 0,
 			},
