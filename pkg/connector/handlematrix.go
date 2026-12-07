@@ -343,8 +343,28 @@ func (l *LinkedInClient) HandleMatrixDeleteChat(ctx context.Context, chat *bridg
 	if responseStatusCode(err) == http.StatusNotFound {
 		zerolog.Ctx(ctx).Debug().Msg("Conversation not found on LinkedIn, deleting portal anyway")
 		return nil
+	} else if err != nil {
+		l.logRefusedDelete(ctx, chat.Portal, err)
 	}
 	return wrapLinkedInError(err)
+}
+
+func (l *LinkedInClient) logRefusedDelete(ctx context.Context, portal *bridgev2.Portal, deleteErr error) {
+	log := zerolog.Ctx(ctx)
+	meta := portal.Metadata.(*PortalMetadata)
+	evt := log.Debug().
+		AnErr("delete_error", deleteErr).
+		Str("room_type", string(portal.RoomType)).
+		Bool("pending", meta.Pending).
+		Bool("sent_message", meta.SentMessage).
+		Any("disabled_features", meta.DisabledFeatures)
+	lastMsg, err := l.main.Bridge.DB.Message.GetLastPartAtOrBeforeTime(ctx, portal.PortalKey, time.Now())
+	if err != nil {
+		log.Err(err).Msg("Failed to get last message for refused conversation delete")
+	} else if lastMsg != nil {
+		evt = evt.Time("last_message_ts", lastMsg.Timestamp)
+	}
+	evt.Msg("LinkedIn refused conversation delete")
 }
 
 func (l *LinkedInClient) HandleMatrixRoomName(ctx context.Context, msg *bridgev2.MatrixRoomName) (bool, error) {
