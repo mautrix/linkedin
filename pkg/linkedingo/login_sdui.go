@@ -28,6 +28,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -307,7 +308,9 @@ func marshalLoginAction(action map[string]any, states []any, screenID string) ([
 type passwordLoginResponse struct {
 	InlineCredentialError bool           `json:"-"`
 	ChallengeRoute        map[string]any `json:"-"`
-	Response              *struct {
+	// NavigationURLs holds every URL found in the completion actions, in order.
+	NavigationURLs []string `json:"-"`
+	Response       *struct {
 		Errors           []json.RawMessage `json:"errors"`
 		IsRetryable      bool              `json:"isRetryable"`
 		CompletionAction struct {
@@ -329,6 +332,14 @@ type passwordLoginResponse struct {
 }
 
 func parsePasswordLoginResponse(body []byte) (*passwordLoginResponse, error) {
+	rows := make(map[string]json.RawMessage)
+	for line := range bytes.SplitSeq(body, []byte{'\n'}) {
+		if id, data, found := bytes.Cut(line, []byte{':'}); found && json.Valid(data) {
+			if _, seen := rows[string(id)]; !seen {
+				rows[string(id)] = data
+			}
+		}
+	}
 	for line := range bytes.SplitSeq(body, []byte{'\n'}) {
 		id, data, found := bytes.Cut(line, []byte{':'})
 		if !found || string(id) != "0" {
@@ -347,6 +358,7 @@ func parsePasswordLoginResponse(body []byte) (*passwordLoginResponse, error) {
 			}
 		}
 		result.ChallengeRoute = findChallengeRoute(data)
+		result.NavigationURLs = findCompletionURLs(data, rows)
 		return &result, nil
 	}
 	return nil, errors.New("login response record was not found")
@@ -404,6 +416,81 @@ func findChallengeRoute(data []byte) map[string]any {
 		}
 	}
 	return nil
+}
+
+// flightReference matches a Flight value that points at another row of the
+// same response ("$1", "$@1"). Lazy element references ("$L1") are UI, not values.
+var flightReference = regexp.MustCompile(`^\$@?([0-9a-f]+)$`)
+
+const maxCompletionURLs = 16
+
+// findCompletionURLs collects navigation URLs from the completion actions.
+// LinkedIn has sent the destination at value.content.url.urlValue.url, but other
+// navigation action types carry it under a different nesting, and the Flight
+// stream may move a value into a separate row. Rendered components are skipped,
+// so links inside page content (such as a password reset link) never count.
+func findCompletionURLs(data []byte, rows map[string]json.RawMessage) []string {
+	var raw struct {
+		Response struct {
+			CompletionAction struct {
+				Actions json.RawMessage `json:"actions"`
+			} `json:"completionAction"`
+		} `json:"response"`
+	}
+	if json.Unmarshal(data, &raw) != nil || raw.Response.CompletionAction.Actions == nil {
+		return nil
+	}
+	var actions any
+	if json.Unmarshal(raw.Response.CompletionAction.Actions, &actions) != nil {
+		return nil
+	}
+	var urls []string
+	var walk func(value any, depth int)
+	resolve := func(value any, depth int) any {
+		text, ok := value.(string)
+		if !ok {
+			return value
+		}
+		match := flightReference.FindStringSubmatch(text)
+		if match == nil || depth > 8 {
+			return value
+		}
+		var resolved any
+		if row, ok := rows[match[1]]; ok && json.Unmarshal(row, &resolved) == nil {
+			return resolved
+		}
+		return value
+	}
+	walk = func(value any, depth int) {
+		if depth > 32 || len(urls) >= maxCompletionURLs {
+			return
+		}
+		switch value := resolve(value, depth).(type) {
+		case map[string]any:
+			if value["$type"] == "proto.sdui.actions.core.ReplaceComponent" {
+				return
+			}
+			for key, child := range value {
+				if key == "newComponent" || key == "component" {
+					continue
+				}
+				child = resolve(child, depth+1)
+				if text, ok := child.(string); ok {
+					if strings.EqualFold(key, "url") && text != "" && !strings.HasPrefix(text, "$") {
+						urls = append(urls, text)
+					}
+					continue
+				}
+				walk(child, depth+1)
+			}
+		case []any:
+			for _, child := range value {
+				walk(child, depth+1)
+			}
+		}
+	}
+	walk(actions, 0)
+	return urls
 }
 
 type loginEncryption struct {

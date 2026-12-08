@@ -18,7 +18,9 @@ package connector
 
 import (
 	"context"
+	"io"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -149,4 +151,42 @@ func TestPasswordLoginCompletionReturnsCancellation(t *testing.T) {
 	cancel()
 	_, err := p.SubmitUserInput(ctx, map[string]string{"identifier": "alice@example.invalid", "password": "sentinel"})
 	assert.ErrorIs(t, err, context.Canceled)
+}
+
+const testBootstrapPage = `<html><script id="rehydrate-data">window.__como_rehydration__ = ["0:{\"onClick\":{\"requestId\":\"com.linkedin.sdui.requests.login.authenticate\",\"requestedArguments\":{\"payload\":{\"authenticationType\":\"AuthenticationType_PASSWORD\",\"isLoginWithProfile\":false,\"rememberMeOptInCheckboxState\":{\"key\":\"r\",\"namespace\":\"MemoryNamespace\"},\"apfc\":{\"key\":\"a\",\"namespace\":\"MemoryNamespace\"},\"identifier\":{\"key\":\"i\",\"namespace\":\"MemoryNamespace\"},\"password\":{\"key\":\"p\",\"namespace\":\"MemoryNamespace\"}},\"requestedStateKeys\":[]}}}\n"]</script></html>`
+
+const testEmailCheckpointPage = `<html><form id="email-pin-challenge" method="post" action="/checkpoint/challenge/verify">
+<input type="hidden" name="csrfToken" value="csrf-sentinel">
+<input type="hidden" name="challengeId" value="challenge-sentinel">
+<input name="pin" type="number" maxlength="6" autocomplete="one-time-code">
+</form></html>`
+
+// An email checkpoint sent through a navigation action LinkedIn's completion
+// parser didn't know used to end on the browser fallback step.
+func TestPasswordLoginCompletionCheckpointBecomesEmailCodeStep(t *testing.T) {
+	p := newPasswordLogin(nil, &LinkedInConnector{})
+	defer p.Cancel()
+	_, err := p.StartWithParams(context.Background(), bridgev2.LoginStartParams{HTTP: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Request: req}
+		switch req.URL.Path {
+		case "/login":
+			resp.Header.Set("X-Li-Application-Version", "test-version")
+			resp.Header.Add("Set-Cookie", `JSESSIONID="ajax:test-csrf"; Path=/; Secure`)
+			resp.Body = io.NopCloser(strings.NewReader(testBootstrapPage))
+		case "/flagship-web/rsc-action/actions/server-request":
+			resp.Body = io.NopCloser(strings.NewReader(`0:{"response":{"errors":[],"completionAction":{"actions":[{"$type":"proto.sdui.actions.core.NavigateToUrl","value":{"url":"/checkpoint/challenge/private"}}]}}}` + "\n"))
+		case "/checkpoint/challenge/private":
+			resp.Body = io.NopCloser(strings.NewReader(testEmailCheckpointPage))
+		default:
+			t.Fatalf("unexpected request to %s", req.URL.Path)
+		}
+		return resp, nil
+	})})
+	require.NoError(t, err)
+	step, err := p.SubmitUserInput(context.Background(), map[string]string{"identifier": "alice@example.invalid", "password": "sentinel"})
+	require.NoError(t, err)
+	assert.Equal(t, PasswordLoginEmailCodeStepID, step.StepID)
+	assert.Nil(t, p.browser)
+	require.NotNil(t, p.checkpoint)
+	assert.Equal(t, linkedingo.PasswordCheckpointEmail, p.checkpoint.Kind())
 }

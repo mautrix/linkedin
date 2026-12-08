@@ -268,16 +268,28 @@ func (c *PasswordLoginClient) postAuthentication(ctx context.Context, requestID 
 	if len(result.Response.Errors) > 0 || result.InlineCredentialError {
 		return nil, &PasswordLoginError{Kind: PasswordLoginRejected, Stage: stage, Status: resp.StatusCode}
 	}
-	for _, action := range result.Response.CompletionAction.Actions {
-		location := action.Value.Content.URL.URLValue.URL
-		parsed, err := url.Parse(location)
-		if err != nil || parsed.User != nil || (parsed.IsAbs() && !c.sameOrigin(parsed)) || parsed.Host != "" && !parsed.IsAbs() {
+	// A checkpoint anywhere in the completion actions wins over a session, so a
+	// verification step is never skipped.
+	var destinations []*url.URL
+	for _, location := range result.NavigationURLs {
+		parsed, ok := c.loginDestination(location)
+		if !ok {
 			continue
 		}
 		if strings.HasPrefix(parsed.Path, "/checkpoint/") || parsed.Path == "/authwall" {
 			return nil, c.checkpointError(ctx, parsed, stage, resp.StatusCode)
 		}
-		if (parsed.Path == "/feed/" || parsed.Path == "/feed") && c.jar.GetCookie("li_at") != "" && c.jar.GetCookie(LinkedInCookieJSESSIONID) != "" {
+		destinations = append(destinations, parsed)
+	}
+	// After a successful sign-in, LinkedIn may send the browser to an interstitial
+	// (a new device notice, a phone or email prompt) instead of the feed. The
+	// session cookie is what proves the sign-in; the caller then checks it by
+	// fetching the profile.
+	for _, parsed := range destinations {
+		if isLoginPath(parsed.Path) {
+			continue
+		}
+		if c.jar.GetCookie("li_at") != "" && c.jar.GetCookie(LinkedInCookieJSESSIONID) != "" {
 			if err = ctx.Err(); err != nil {
 				return nil, err
 			}
@@ -296,7 +308,28 @@ func (c *PasswordLoginClient) postAuthentication(ctx context.Context, requestID 
 		}
 		return c.postAuthentication(ctx, passwordChallengeRouteRequest, body, bootstrapHeaders, "challenge_route", refererPath)
 	}
-	return nil, &PasswordLoginError{Kind: PasswordLoginBadResponse, Stage: "completion", Status: resp.StatusCode}
+	// Keep "completion" for the first request so existing log searches still
+	// match, and name the follow-up requests so a log shows which reply was unknown.
+	completionStage := "completion"
+	if stage != "authenticate" {
+		completionStage = stage + "_completion"
+	}
+	return nil, &PasswordLoginError{Kind: PasswordLoginBadResponse, Stage: completionStage, Status: resp.StatusCode}
+}
+
+// loginDestination accepts only same-origin paths and URLs, never user info or
+// a scheme-relative host.
+func (c *PasswordLoginClient) loginDestination(location string) (*url.URL, bool) {
+	parsed, err := url.Parse(location)
+	if err != nil || parsed.User != nil || (parsed.IsAbs() && !c.sameOrigin(parsed)) || (parsed.Host != "" && !parsed.IsAbs()) || !strings.HasPrefix(parsed.Path, "/") {
+		return nil, false
+	}
+	return parsed, true
+}
+
+func isLoginPath(path string) bool {
+	path = strings.TrimSuffix(path, "/")
+	return path == "/login" || path == "/uas/login" || path == "/flagship-web/login" || strings.HasPrefix(path, "/checkpoint/lg/")
 }
 
 func IsPasswordLoginError(err error, kind PasswordLoginErrorKind) bool {
