@@ -642,3 +642,102 @@ func TestCapturedCheckpointCompletion(t *testing.T) {
 	_, err = marshalLoginAction(page.Action, []any{}, page.ScreenID)
 	require.NoError(t, err)
 }
+
+const routeActionFixture = `{"$type":"proto.sdui.actions.core.ServerRequest","value":{"requestId":"com.linkedin.sdui.requests.challenges.routeToChallengeRequest","requestedArguments":{"payload":{"flowData":{"challengeId":"challenge-sentinel"}}}}}`
+
+func completionActionsFixture(actions string, extraRows ...string) string {
+	return strings.Join(extraRows, "") + `0:{"response":{"errors":[],"isRetryable":false,"completionAction":{"actions":[` + actions + `]}}}` + "\n"
+}
+
+// Completion replies that carry the destination outside value.content.url.urlValue.url
+// used to end as bad_response at "completion", which offered only the browser fallback.
+func TestPasswordLoginCompletionNavigationShapes(t *testing.T) {
+	const checkpointPath = "/checkpoint/challenge/private-sentinel"
+	for _, tc := range []struct {
+		name        string
+		replies     []string
+		session     bool
+		kind        PasswordLoginErrorKind
+		stage       string
+		checkpoint  PasswordCheckpointKind
+		checkpoints int
+	}{
+		{name: "observed shape", replies: []string{loginResponseFixture(t, checkpointPath+"?ut=token-sentinel")}, kind: PasswordLoginChallenge, stage: "authenticate", checkpoint: PasswordCheckpointEmail, checkpoints: 1},
+		{name: "navigate action", replies: []string{completionActionsFixture(`{"$type":"proto.sdui.actions.core.NavigateToUrl","value":{"url":"` + checkpointPath + `?ut=token-sentinel"}}`)}, kind: PasswordLoginChallenge, stage: "authenticate", checkpoint: PasswordCheckpointEmail, checkpoints: 1},
+		{name: "absolute same-origin url", replies: []string{completionActionsFixture(`{"value":{"navigation":{"url":"https://www.linkedin.com` + checkpointPath + `"}}}`)}, kind: PasswordLoginChallenge, stage: "authenticate", checkpoint: PasswordCheckpointEmail, checkpoints: 1},
+		{name: "flight row reference", replies: []string{completionActionsFixture(`{"value":{"content":{"url":{"urlValue":{"url":"$1"}}}}}`, `1:"`+checkpointPath+`"`+"\n")}, kind: PasswordLoginChallenge, stage: "authenticate", checkpoint: PasswordCheckpointEmail, checkpoints: 1},
+		{name: "checkpoint after challenge route", replies: []string{completionActionsFixture(routeActionFixture), completionActionsFixture(`{"$type":"proto.sdui.actions.core.NavigateToUrl","value":{"url":"` + checkpointPath + `"}}`)}, kind: PasswordLoginChallenge, stage: "challenge_route", checkpoint: PasswordCheckpointEmail, checkpoints: 1},
+		{name: "interstitial with session", replies: []string{loginResponseFixture(t, "/check/new-device?trk=sentinel")}, session: true},
+		{name: "interstitial without session", replies: []string{loginResponseFixture(t, "/check/new-device")}, kind: PasswordLoginBadResponse, stage: "completion"},
+		{name: "login page with session", replies: []string{loginResponseFixture(t, "/login?trk=sentinel")}, session: true, kind: PasswordLoginBadResponse, stage: "completion"},
+		{name: "external checkpoint", replies: []string{completionActionsFixture(`{"value":{"url":"https://attacker.invalid` + checkpointPath + `"}}`)}, kind: PasswordLoginBadResponse, stage: "completion"},
+		{name: "scheme-relative checkpoint", replies: []string{completionActionsFixture(`{"value":{"url":"//attacker.invalid` + checkpointPath + `"}}`)}, kind: PasswordLoginBadResponse, stage: "completion"},
+		{name: "external interstitial with session", replies: []string{loginResponseFixture(t, "https://attacker.invalid/feed/")}, session: true, kind: PasswordLoginBadResponse, stage: "completion"},
+		{name: "link inside rendered component", replies: []string{completionActionsFixture(`{"$type":"proto.sdui.actions.core.ReplaceComponent","value":{"content":{"newComponent":{"children":{"url":"/checkpoint/rp/request-password-reset"}}}}}`)}, kind: PasswordLoginBadResponse, stage: "completion"},
+		{name: "unresolved reference", replies: []string{completionActionsFixture(`{"value":{"url":"$9"}}`)}, kind: PasswordLoginBadResponse, stage: "completion"},
+		{name: "unknown reply after challenge route", replies: []string{completionActionsFixture(routeActionFixture), completionActionsFixture(`{"$type":"proto.sdui.actions.core.SetState","value":{}}`)}, kind: PasswordLoginBadResponse, stage: "challenge_route_completion"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			ctx := zerolog.New(&logs).Level(zerolog.DebugLevel).WithContext(context.Background())
+			posts, checkpoints := 0, 0
+			client := NewPasswordLoginClient(&http.Client{Transport: loginRoundTripper(func(req *http.Request) (*http.Response, error) {
+				require.Equal(t, "www.linkedin.com", req.URL.Host)
+				switch req.URL.Path {
+				case "/login":
+					return loginBootstrapResponse(t, req), nil
+				case "/flagship-web/rsc-action/actions/server-request":
+					posts++
+					require.LessOrEqual(t, posts, len(tc.replies))
+					body, err := io.ReadAll(req.Body)
+					require.NoError(t, err)
+					if posts > 1 {
+						assert.NotContains(t, string(body), "password-sentinel")
+					}
+					headers := http.Header{}
+					if tc.session && posts == len(tc.replies) {
+						headers.Set("Set-Cookie", "li_at=session-sentinel; Path=/; Secure; HttpOnly")
+					}
+					return loginHTTPResponse(req, 200, tc.replies[posts-1], headers), nil
+				case checkpointPath:
+					checkpoints++
+					return loginHTTPResponse(req, 200, emailCheckpointFixture("csrf-sentinel"), nil), nil
+				default:
+					t.Fatalf("unexpected request to %s", req.URL.Path)
+					return nil, errors.New("unexpected request")
+				}
+			})})
+			session, err := client.Login(ctx, "alice@example.invalid", "password-sentinel")
+			assert.Equal(t, len(tc.replies), posts)
+			assert.Equal(t, tc.checkpoints, checkpoints)
+			assert.NotContains(t, logs.String(), "sentinel")
+			if tc.kind == "" {
+				require.NoError(t, err)
+				require.NotNil(t, session)
+				assert.Equal(t, "session-sentinel", session.Cookies.GetCookie("li_at"))
+				return
+			}
+			require.Nil(t, session)
+			var loginErr *PasswordLoginError
+			require.ErrorAs(t, err, &loginErr)
+			assert.Equal(t, tc.kind, loginErr.Kind)
+			assert.Equal(t, tc.stage, loginErr.Stage)
+			assert.NotContains(t, err.Error(), "sentinel")
+			assert.NotContains(t, err.Error(), "attacker")
+			if tc.checkpoint != "" {
+				require.NotNil(t, loginErr.Checkpoint())
+				assert.Equal(t, tc.checkpoint, loginErr.Checkpoint().Kind())
+			} else {
+				assert.Nil(t, loginErr.Checkpoint())
+			}
+		})
+	}
+}
+
+func TestCompletionURLsAreBounded(t *testing.T) {
+	// A reference cycle and a long action list must not loop or grow without limit.
+	actions := strings.Repeat(`{"value":{"url":"/check/a"}},`, 40) + `{"value":{"url":"$1"}}`
+	response, err := parsePasswordLoginResponse([]byte(completionActionsFixture(actions, `1:"$1"`+"\n")))
+	require.NoError(t, err)
+	assert.LessOrEqual(t, len(response.NavigationURLs), maxCompletionURLs)
+}
