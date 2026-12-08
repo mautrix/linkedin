@@ -339,14 +339,14 @@ func (a *authedRequest) DoRaw(ctx context.Context) (*http.Response, error) {
 				log.Error().
 					Dur("duration", dur).
 					Int("status", resp.StatusCode).
-					Msg("HTTP 50x while sending request, not retrying anymore")
+					Msg("Retryable HTTP status while sending request, not retrying anymore")
 				return resp, nil
 			}
 			log.Warn().
 				Dur("duration", dur).
 				Int("status", resp.StatusCode).
 				Dur("retry_in", retryIn).
-				Msg("HTTP 50x while sending request, retrying")
+				Msg("Retryable HTTP status while sending request, retrying")
 		} else {
 			log.Debug().
 				Int("status", resp.StatusCode).
