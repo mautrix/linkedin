@@ -293,7 +293,8 @@ func (c *Client) DeleteConversation(ctx context.Context, conversationURN URN) er
 	req := c.newAuthedRequest(http.MethodDelete, url).
 		WithCSRF().
 		WithWebpageHeaders().
-		WithXLIHeaders()
+		WithXLIHeaders().
+		WithThrottleRetry()
 	_, err := req.Do(ctx, nil)
 	return err
 }

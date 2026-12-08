@@ -49,6 +49,7 @@ type authedRequest struct {
 	body        io.Reader
 
 	skipSessionCheck bool
+	retryThrottled   bool
 
 	client *Client
 }
@@ -192,6 +193,16 @@ func (a *authedRequest) WithCSRF() *authedRequest {
 	return a.WithHeader("csrf-token", a.client.getCSRFToken())
 }
 
+// WithThrottleRetry retries 429 and 500 like the other transient 50x statuses.
+// LinkedIn answers a burst of conversation deletes with 500 instead of 429.
+func (a *authedRequest) WithThrottleRetry() *authedRequest {
+	if a == nil {
+		return nil
+	}
+	a.retryThrottled = true
+	return a
+}
+
 func (a *authedRequest) WithoutSessionCheck() *authedRequest {
 	if a == nil {
 		return nil
@@ -322,7 +333,8 @@ func (a *authedRequest) DoRaw(ctx context.Context) (*http.Response, error) {
 				Dur("duration", dur).
 				Dur("retry_in", retryIn).
 				Msg("Failed to send request, retrying")
-		} else if resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusGatewayTimeout {
+		} else if resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusServiceUnavailable || resp.StatusCode == http.StatusGatewayTimeout ||
+			a.retryThrottled && (resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode == http.StatusInternalServerError) {
 			if retryCount >= 5 {
 				log.Error().
 					Dur("duration", dur).
