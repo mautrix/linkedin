@@ -48,7 +48,7 @@ func newAppChallenge(screen, completion map[string]any) *appChallenge {
 	config := object(payload["pollingConfig"])
 	interval, _ := config["pollingFrequencyInSeconds"].(float64)
 	ttl, _ := config["totalPollingTimeInSeconds"].(float64)
-	if ttl <= 0 || ttl > 86400 || interval <= 0 || interval > ttl {
+	if ttl < 1 || ttl > 86400 || interval < 1 || interval > ttl {
 		return nil
 	}
 	challengeID := object(payload["flowData"])["challengeId"]
