@@ -119,7 +119,7 @@ func loginResponseRoute(rawURL string) string {
 		return "login"
 	case "/authwall":
 		return "authwall"
-	case "/flagship-web/rsc-action/actions/server-request":
+	case "/flagship-web/rsc-action/actions/server-request", "/flagship-web/rsc-action/actions/navigation":
 		return "action"
 	case "/feed", "/feed/":
 		return "feed"
