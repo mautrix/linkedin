@@ -75,6 +75,8 @@ type PasswordLoginClient struct {
 	jar     *StringCookieJar
 	headers http.Header
 	baseURL string
+
+	appChallengeCompletion map[string]any
 }
 
 func NewPasswordLoginClient(client *http.Client) *PasswordLoginClient {
@@ -212,11 +214,10 @@ func (c *PasswordLoginClient) Login(ctx context.Context, identifier, password st
 	return c.postAuthentication(ctx, passwordAuthenticationRequest, body, bootstrapHeaders, "authenticate", "/login")
 }
 
-func (c *PasswordLoginClient) postAuthentication(ctx context.Context, requestID string, body []byte, bootstrapHeaders http.Header, stage, refererPath string) (*PasswordLoginSession, error) {
-	defer clear(body)
+func (c *PasswordLoginClient) rscHeaders(bootstrapHeaders http.Header, refererPath, pageKey string) http.Header {
 	version := bootstrapHeaders.Get("X-Li-Application-Version")
 	if version == "" {
-		return nil, &PasswordLoginError{Kind: PasswordLoginUnsupported, Stage: "bootstrap_headers"}
+		return nil
 	}
 	trackingID := bootstrapHeaders.Get("X-Li-Page-Instance-Tracking-Id")
 	if trackingID == "" {
@@ -233,7 +234,7 @@ func (c *PasswordLoginClient) postAuthentication(ctx context.Context, requestID 
 		"displayWidth":     1920,
 		"displayHeight":    1080,
 	}))
-	headers := http.Header{
+	return http.Header{
 		"Accept":                         {"*/*"},
 		"Content-Type":                   {"application/json"},
 		"Origin":                         {c.baseURL},
@@ -243,14 +244,22 @@ func (c *PasswordLoginClient) postAuthentication(ctx context.Context, requestID 
 		"X-Li-Application-Version":       {version},
 		"X-Li-Application-Instance":      {bootstrapHeaders.Get("X-Li-Application-Instance")},
 		"X-Li-Page-Instance-Tracking-Id": {trackingID},
-		"X-Li-Anchor-Page-Key":           {"d_flagship3_login"},
-		"X-Li-Page-Instance":             {"urn:li:page:d_flagship3_login;" + trackingID},
+		"X-Li-Anchor-Page-Key":           {pageKey},
+		"X-Li-Page-Instance":             {"urn:li:page:" + pageKey + ";" + trackingID},
 		"X-Li-Track":                     {string(tracking)},
 		"Sec-Fetch-Dest":                 {"empty"},
 		"Sec-Fetch-Mode":                 {"cors"},
 		"Sec-Fetch-Site":                 {"same-origin"},
 	}
-	data, resp, err := c.request(ctx, stage, http.MethodPost, "/flagship-web/rsc-action/actions/server-request?sduiid="+requestID, body, headers)
+}
+
+func (c *PasswordLoginClient) postAuthentication(ctx context.Context, requestID string, body []byte, bootstrapHeaders http.Header, stage, refererPath string) (*PasswordLoginSession, error) {
+	defer clear(body)
+	headers := c.rscHeaders(bootstrapHeaders, refererPath, "d_flagship3_login")
+	if headers == nil {
+		return nil, &PasswordLoginError{Kind: PasswordLoginUnsupported, Stage: "bootstrap_headers"}
+	}
+	data, resp, err := c.request(ctx, stage, http.MethodPost, serverRequestPath(requestID), body, headers)
 	if err != nil {
 		return nil, err
 	}
@@ -268,6 +277,9 @@ func (c *PasswordLoginClient) postAuthentication(ctx context.Context, requestID 
 	if len(result.Response.Errors) > 0 || result.InlineCredentialError {
 		return nil, &PasswordLoginError{Kind: PasswordLoginRejected, Stage: stage, Status: resp.StatusCode}
 	}
+	if result.AppChallengeCompletion != nil {
+		c.appChallengeCompletion = result.AppChallengeCompletion
+	}
 	for _, action := range result.Response.CompletionAction.Actions {
 		location := action.Value.Content.URL.URLValue.URL
 		parsed, err := url.Parse(location)
@@ -282,6 +294,12 @@ func (c *PasswordLoginClient) postAuthentication(ctx context.Context, requestID 
 				return nil, err
 			}
 			return &PasswordLoginSession{Cookies: c.jar, BrowserHeaders: c.headers.Clone()}, nil
+		}
+	}
+	if result.AppChallenge != nil && c.appChallengeCompletion != nil {
+		if app := newAppChallenge(result.AppChallenge, c.appChallengeCompletion); app != nil {
+			checkpoint := &PasswordCheckpoint{client: c, path: refererPath, headers: bootstrapHeaders, app: app}
+			return nil, &PasswordLoginError{Kind: PasswordLoginChallenge, Stage: stage, Status: resp.StatusCode, checkpoint: checkpoint}
 		}
 	}
 	if result.ChallengeRoute != nil && requestID != passwordChallengeRouteRequest {

@@ -48,6 +48,7 @@ type PasswordCheckpoint struct {
 	page    []byte
 	form    *passwordCheckpointForm
 	headers http.Header
+	app     *appChallenge
 }
 
 type passwordCheckpointForm struct {
@@ -60,14 +61,16 @@ type passwordCheckpointForm struct {
 }
 
 func (c *PasswordCheckpoint) Kind() PasswordCheckpointKind {
-	if c.form == nil {
+	if c.app != nil {
+		return PasswordCheckpointApp
+	} else if c.form == nil {
 		return ""
 	}
 	return c.form.kind
 }
 
 func (c *PasswordCheckpoint) CanTryAnotherWay() bool {
-	return c.Kind() == PasswordCheckpointApp && c.form.tryAnotherWay
+	return c.form != nil && c.form.kind == PasswordCheckpointApp && c.form.tryAnotherWay
 }
 
 func checkpointAttr(node *html.Node, name string) string {
@@ -215,7 +218,9 @@ func (c *PasswordCheckpoint) TryAnotherWay(ctx context.Context) (*PasswordLoginS
 // LinkedIn's app challenge polls immediately, then at the interval supplied in
 // the page. Only SOLVED authorizes submitting the original verification form.
 func (c *PasswordCheckpoint) WaitForApp(ctx context.Context) (*PasswordLoginSession, error) {
-	if c.Kind() != PasswordCheckpointApp {
+	if c.app != nil {
+		return c.waitForAppChallenge(ctx)
+	} else if c.Kind() != PasswordCheckpointApp {
 		return nil, &PasswordLoginError{Kind: PasswordLoginUnsupported, Stage: "app_poll"}
 	}
 	form := c.form
