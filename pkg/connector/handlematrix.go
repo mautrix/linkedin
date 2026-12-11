@@ -70,6 +70,7 @@ var ErrNotLoggedIn = bridgev2.WrapErrorInStatus(fmt.Errorf("you're %w", bridgev2
 var ErrReplyDisabled = bridgev2.WrapErrorInStatus(errors.New("conversation has replies disabled")).
 	WithMessage("LinkedIn doesn't allow replies in this conversation").
 	WithErrorReason(event.MessageStatusUnsupported).
+	WithStatus(event.MessageStatusFail).
 	WithIsCertain(true).
 	WithSendNotice(true)
 
