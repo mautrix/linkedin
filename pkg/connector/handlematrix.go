@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -66,9 +67,17 @@ func getMediaFilename(content *event.MessageEventContent) (filename string) {
 var ErrNotLoggedIn = bridgev2.WrapErrorInStatus(fmt.Errorf("you're %w", bridgev2.ErrNotLoggedIn)).
 	WithSendNotice(true).WithIsCertain(true).WithErrorAsMessage()
 
+var ErrReplyDisabled = bridgev2.WrapErrorInStatus(errors.New("conversation has replies disabled")).
+	WithMessage("LinkedIn doesn't allow replies in this conversation").
+	WithErrorReason(event.MessageStatusUnsupported).
+	WithIsCertain(true).
+	WithSendNotice(true)
+
 func (l *LinkedInClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.MatrixMessage) (*bridgev2.MatrixMessageResponse, error) {
 	if !l.IsLoggedIn() {
 		return nil, ErrNotLoggedIn
+	} else if slices.Contains(msg.Portal.Metadata.(*PortalMetadata).DisabledFeatures, linkedingo.ConversationFeatureReply) {
+		return nil, ErrReplyDisabled
 	}
 	l.resyncUserBlock(ctx, msg.Portal, time.Now().Add(-time.Hour))
 	conversationURN := linkedingo.NewURN(msg.Portal.ID)

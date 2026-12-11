@@ -175,11 +175,22 @@ func (l *LinkedInClient) conversationToChatInfo(conv linkedingo.Conversation) (c
 			},
 		},
 	}
+	replyDisabled := slices.ContainsFunc(conv.DisabledFeatures, func(feature linkedingo.DisabledFeature) bool {
+		return feature.DisabledFeature == linkedingo.ConversationFeatureReply
+	})
+	if replyDisabled {
+		ci.Members.PowerLevels.EventsDefault = ptr.Ptr(moderatorPL)
+		ci.Members.PowerLevels.Events[event.EventEncrypted] = 0
+		ci.Members.PowerLevels.Events[event.EventReaction] = 0
+		ci.Members.PowerLevels.Events[event.EventRedaction] = 0
+		ci.Members.PowerLevels.Events[event.BeeperDeleteChat] = 0
+		ci.Members.PowerLevels.Events[event.BeeperBlockUser] = 0
+	}
 	for _, participant := range conv.ConversationParticipants {
 		userInChat = userInChat || networkid.UserID(participant.EntityURN.ID()) == l.userID
 		sender := l.makeSender(participant)
 		powerLevel := 0
-		if sender.IsFromMe {
+		if sender.IsFromMe != replyDisabled {
 			powerLevel = moderatorPL
 		}
 		ci.Members.MemberMap[sender.Sender] = bridgev2.ChatMember{
