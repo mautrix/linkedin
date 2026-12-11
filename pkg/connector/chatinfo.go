@@ -17,6 +17,7 @@ import (
 )
 
 var moderatorPL = 50
+var replyDisabledSendPL = 75
 
 func (l *LinkedInClient) GetChatInfo(ctx context.Context, portal *bridgev2.Portal) (*bridgev2.ChatInfo, error) {
 	// This is not supported. All of the info should already be populated with
@@ -181,7 +182,7 @@ func (l *LinkedInClient) conversationToChatInfo(conv linkedingo.Conversation) (c
 		ci.Members.PowerLevels.EventsDefault = ptr.Ptr(0)
 	}
 	if replyDisabled {
-		ci.Members.PowerLevels.EventsDefault = ptr.Ptr(moderatorPL)
+		ci.Members.PowerLevels.EventsDefault = ptr.Ptr(replyDisabledSendPL)
 		ci.Members.PowerLevels.Events[event.EventEncrypted] = 0
 		ci.Members.PowerLevels.Events[event.EventReaction] = 0
 		ci.Members.PowerLevels.Events[event.EventRedaction] = 0
@@ -192,11 +193,12 @@ func (l *LinkedInClient) conversationToChatInfo(conv linkedingo.Conversation) (c
 		userInChat = userInChat || networkid.UserID(participant.EntityURN.ID()) == l.userID
 		sender := l.makeSender(participant)
 		var powerLevel *int
-		if conv.DisabledFeatures != nil {
+		if sender.IsFromMe {
+			powerLevel = ptr.Ptr(moderatorPL)
+		} else if replyDisabled {
+			powerLevel = ptr.Ptr(replyDisabledSendPL)
+		} else if conv.DisabledFeatures != nil {
 			powerLevel = ptr.Ptr(0)
-			if sender.IsFromMe != replyDisabled {
-				powerLevel = ptr.Ptr(moderatorPL)
-			}
 		}
 		ci.Members.MemberMap[sender.Sender] = bridgev2.ChatMember{
 			EventSender: sender,
