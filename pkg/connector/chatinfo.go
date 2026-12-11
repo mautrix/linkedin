@@ -169,7 +169,6 @@ func (l *LinkedInClient) conversationToChatInfo(conv linkedingo.Conversation) (c
 		TotalMemberCount: len(conv.ConversationParticipants),
 		MemberMap:        map[networkid.UserID]bridgev2.ChatMember{},
 		PowerLevels: &bridgev2.PowerLevelOverrides{
-			EventsDefault: ptr.Ptr(0),
 			Events: map[event.Type]int{
 				event.StateRoomName: 0,
 			},
@@ -178,6 +177,9 @@ func (l *LinkedInClient) conversationToChatInfo(conv linkedingo.Conversation) (c
 	replyDisabled := slices.ContainsFunc(conv.DisabledFeatures, func(feature linkedingo.DisabledFeature) bool {
 		return feature.DisabledFeature == linkedingo.ConversationFeatureReply
 	})
+	if conv.DisabledFeatures != nil {
+		ci.Members.PowerLevels.EventsDefault = ptr.Ptr(0)
+	}
 	if replyDisabled {
 		ci.Members.PowerLevels.EventsDefault = ptr.Ptr(moderatorPL)
 		ci.Members.PowerLevels.Events[event.EventEncrypted] = 0
@@ -189,15 +191,18 @@ func (l *LinkedInClient) conversationToChatInfo(conv linkedingo.Conversation) (c
 	for _, participant := range conv.ConversationParticipants {
 		userInChat = userInChat || networkid.UserID(participant.EntityURN.ID()) == l.userID
 		sender := l.makeSender(participant)
-		powerLevel := 0
-		if sender.IsFromMe != replyDisabled {
-			powerLevel = moderatorPL
+		var powerLevel *int
+		if conv.DisabledFeatures != nil {
+			powerLevel = ptr.Ptr(0)
+			if sender.IsFromMe != replyDisabled {
+				powerLevel = ptr.Ptr(moderatorPL)
+			}
 		}
 		ci.Members.MemberMap[sender.Sender] = bridgev2.ChatMember{
 			EventSender: sender,
 			Membership:  event.MembershipJoin,
 			UserInfo:    ptr.Ptr(l.getMessagingParticipantUserInfo(participant)),
-			PowerLevel:  &powerLevel,
+			PowerLevel:  powerLevel,
 		}
 	}
 
