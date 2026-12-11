@@ -17,6 +17,7 @@ import (
 )
 
 var moderatorPL = 50
+var replyDisabledSendPL = 75
 
 func (l *LinkedInClient) GetChatInfo(ctx context.Context, portal *bridgev2.Portal) (*bridgev2.ChatInfo, error) {
 	// This is not supported. All of the info should already be populated with
@@ -169,24 +170,41 @@ func (l *LinkedInClient) conversationToChatInfo(conv linkedingo.Conversation) (c
 		TotalMemberCount: len(conv.ConversationParticipants),
 		MemberMap:        map[networkid.UserID]bridgev2.ChatMember{},
 		PowerLevels: &bridgev2.PowerLevelOverrides{
-			EventsDefault: ptr.Ptr(0),
 			Events: map[event.Type]int{
 				event.StateRoomName: 0,
 			},
 		},
 	}
+	replyDisabled := slices.ContainsFunc(conv.DisabledFeatures, func(feature linkedingo.DisabledFeature) bool {
+		return feature.DisabledFeature == linkedingo.ConversationFeatureReply
+	})
+	if conv.DisabledFeatures != nil {
+		ci.Members.PowerLevels.EventsDefault = ptr.Ptr(0)
+	}
+	if replyDisabled {
+		ci.Members.PowerLevels.EventsDefault = ptr.Ptr(replyDisabledSendPL)
+		ci.Members.PowerLevels.Events[event.EventEncrypted] = 0
+		ci.Members.PowerLevels.Events[event.EventReaction] = 0
+		ci.Members.PowerLevels.Events[event.EventRedaction] = 0
+		ci.Members.PowerLevels.Events[event.BeeperDeleteChat] = 0
+		ci.Members.PowerLevels.Events[event.BeeperBlockUser] = 0
+	}
 	for _, participant := range conv.ConversationParticipants {
 		userInChat = userInChat || networkid.UserID(participant.EntityURN.ID()) == l.userID
 		sender := l.makeSender(participant)
-		powerLevel := 0
+		var powerLevel *int
 		if sender.IsFromMe {
-			powerLevel = moderatorPL
+			powerLevel = ptr.Ptr(moderatorPL)
+		} else if replyDisabled {
+			powerLevel = ptr.Ptr(replyDisabledSendPL)
+		} else if conv.DisabledFeatures != nil {
+			powerLevel = ptr.Ptr(0)
 		}
 		ci.Members.MemberMap[sender.Sender] = bridgev2.ChatMember{
 			EventSender: sender,
 			Membership:  event.MembershipJoin,
 			UserInfo:    ptr.Ptr(l.getMessagingParticipantUserInfo(participant)),
-			PowerLevel:  &powerLevel,
+			PowerLevel:  powerLevel,
 		}
 	}
 
