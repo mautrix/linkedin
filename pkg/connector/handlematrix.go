@@ -71,6 +71,7 @@ func (l *LinkedInClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.
 		return nil, ErrNotLoggedIn
 	}
 	l.resyncUserBlock(ctx, msg.Portal, time.Now().Add(-time.Hour))
+	pendingUserID, isPendingDM := parsePendingDMPortalID(msg.Portal.ID)
 	conversationURN := linkedingo.NewURN(msg.Portal.ID)
 
 	// Handle emotes by adding a "*" and the user's name to the message
@@ -224,7 +225,6 @@ func (l *LinkedInClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.
 		conversationState = linkedingo.ConversationStateAccepted
 	}
 	body := matrixfmt.Parse(ctx, l.matrixParser, msg.Content)
-	pendingUserID, isPendingDM := parsePendingDMPortalID(msg.Portal.ID)
 	var resp *linkedingo.MessageSentResponse
 	var err error
 	if isPendingDM {
