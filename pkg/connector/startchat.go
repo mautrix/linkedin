@@ -144,42 +144,6 @@ func (l *LinkedInClient) createChat(ctx context.Context, chatInfo *bridgev2.Chat
 	}, nil
 }
 
-func (l *LinkedInClient) claimPendingDM(ctx context.Context, conv linkedingo.Conversation) {
-	if conv.GroupChat {
-		return
-	}
-	for _, participant := range conv.ConversationParticipants {
-		userID := networkid.UserID(participant.EntityURN.ID())
-		if userID == l.userID {
-			continue
-		}
-		pending, err := l.main.Bridge.GetExistingPortalByKey(ctx, l.makePendingDMPortalKey(userID))
-		if err != nil {
-			zerolog.Ctx(ctx).Err(err).Msg("Failed to get pending DM portal")
-		} else if pending != nil && pending.MXID != "" {
-			l.reIDPendingDM(ctx, userID, conv.EntityURN)
-		}
-		return
-	}
-}
-
-func (l *LinkedInClient) reIDPendingDM(ctx context.Context, userID networkid.UserID, conversationURN linkedingo.URN) *bridgev2.Portal {
-	log := zerolog.Ctx(ctx).With().Stringer("conversation_urn", conversationURN).Logger()
-	result, portal, err := l.main.Bridge.ReIDPortal(ctx, l.makePendingDMPortalKey(userID), networkid.PortalKey{
-		ID:       networkid.PortalID(conversationURN.String()),
-		Receiver: l.userLogin.ID,
-	})
-	if err != nil {
-		log.Err(err).Msg("Failed to move pending DM to LinkedIn conversation")
-		return nil
-	}
-	log.Debug().Stringer("result", result).Msg("Moved pending DM to LinkedIn conversation")
-	if result == bridgev2.ReIDResultSourceReIDd || result == bridgev2.ReIDResultTargetDeletedAndSourceReIDd {
-		portal.UpdateBridgeInfo(ctx)
-	}
-	return portal
-}
-
 func (l *LinkedInClient) SearchUsers(ctx context.Context, query string) (resp []*bridgev2.ResolveIdentifierResponse, err error) {
 	log := zerolog.Ctx(ctx).With().Str("action", "search_users").Str("query", query).Logger()
 

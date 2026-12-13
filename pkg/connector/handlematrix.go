@@ -235,18 +235,25 @@ func (l *LinkedInClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.
 	if err != nil {
 		return nil, wrapLinkedInError(err)
 	}
-	portal := msg.Portal
 	if isPendingDM && !resp.Data.ConversationURN.IsEmpty() {
-		if reIDPortal := l.reIDPendingDM(ctx, pendingUserID, resp.Data.ConversationURN); reIDPortal != nil {
-			portal = reIDPortal
+		result, portal, err := l.main.Bridge.ReIDPortal(ctx, msg.Portal.PortalKey, networkid.PortalKey{
+			ID:       networkid.PortalID(resp.Data.ConversationURN.String()),
+			Receiver: l.userLogin.ID,
+		})
+		if err != nil {
+			zerolog.Ctx(ctx).Err(err).Stringer("conversation_urn", resp.Data.ConversationURN).Msg("Failed to re-ID pending DM portal")
+		} else if result == bridgev2.ReIDResultSourceTombstonedIntoTarget {
+			return &bridgev2.MatrixMessageResponse{Pending: true}, nil
+		} else if result == bridgev2.ReIDResultSourceReIDd || result == bridgev2.ReIDResultTargetDeletedAndSourceReIDd {
+			portal.UpdateBridgeInfo(ctx)
 		}
 	}
-	portal.UpdateInfo(ctx, &bridgev2.ChatInfo{ExtraUpdates: markSentMessage}, l.userLogin, nil, time.Time{})
+	msg.Portal.UpdateInfo(ctx, &bridgev2.ChatInfo{ExtraUpdates: markSentMessage}, l.userLogin, nil, time.Time{})
 	return &bridgev2.MatrixMessageResponse{
 		DB: &database.Message{
 			ID:        resp.Data.MessageID(),
 			MXID:      msg.Event.ID,
-			Room:      portal.PortalKey,
+			Room:      msg.Portal.PortalKey,
 			SenderID:  l.userID,
 			Timestamp: resp.Data.DeliveredAt.Time,
 		},
@@ -379,6 +386,9 @@ func (l *LinkedInClient) HandleMatrixDeleteChat(ctx context.Context, chat *bridg
 }
 
 func (l *LinkedInClient) HandleMatrixRoomName(ctx context.Context, msg *bridgev2.MatrixRoomName) (bool, error) {
+	if _, ok := parsePendingDMPortalID(msg.Portal.ID); ok {
+		return false, nil
+	}
 	err := l.client.RenameConversation(ctx, linkedingo.NewURN(msg.Portal.ID), msg.Content.Name)
 	if err != nil {
 		return false, wrapLinkedInError(err)
