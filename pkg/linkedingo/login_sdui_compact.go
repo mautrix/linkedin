@@ -45,11 +45,24 @@ func parseFlightStream(data []byte) ([]flightRow, map[string]string) {
 	textRows := make(map[string]string)
 	pos := 0
 	for pos < len(data) {
-		colon := bytes.IndexByte(data[pos:], ':')
-		if colon < 0 {
-			break
+		if data[pos] == '\n' || data[pos] == '\r' {
+			pos++
+			continue
 		}
-		id := string(data[pos : pos+colon])
+		lineEnd := bytes.IndexByte(data[pos:], '\n')
+		search := data[pos:]
+		if lineEnd >= 0 {
+			search = data[pos : pos+lineEnd]
+		}
+		colon := bytes.IndexByte(search, ':')
+		if colon < 0 {
+			if lineEnd < 0 {
+				break
+			}
+			pos += lineEnd + 1
+			continue
+		}
+		id := string(search[:colon])
 		pos += colon + 1
 		if pos < len(data) && data[pos] == 'T' {
 			if comma := bytes.IndexByte(data[pos+1:], ','); comma > 0 && comma <= 16 {
