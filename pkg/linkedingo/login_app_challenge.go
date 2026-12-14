@@ -17,7 +17,6 @@
 package linkedingo
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"maps"
@@ -86,15 +85,12 @@ func appChallengeStates(action map[string]any) ([]any, bool) {
 }
 
 func serverResponse(data []byte) map[string]any {
-	for row := range bytes.SplitSeq(data, []byte{'\n'}) {
-		id, value, ok := bytes.Cut(row, []byte{':'})
-		if !ok || string(id) != "0" {
+	rows, textRows := parseFlightStream(data)
+	for _, row := range rows {
+		if row.id != "0" {
 			continue
 		}
-		var parsed map[string]any
-		if json.Unmarshal(value, &parsed) != nil {
-			return nil
-		}
+		parsed := object(expandCompactActions(row.value, textRows, 0))
 		response := object(parsed["response"])
 		if errs, _ := response["errors"].([]any); response == nil || len(errs) > 0 {
 			return nil
