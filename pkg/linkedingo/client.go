@@ -66,6 +66,8 @@ type Client struct {
 	serviceVersion string
 
 	conversationsSyncToken string
+
+	deleteConversationLock sync.Mutex
 }
 
 func NewClient(ctx context.Context, userEntityURN URN, jar *StringCookieJar, pageInstance, xLiTrack, conversationsSyncToken string, handlers Handlers) *Client {

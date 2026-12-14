@@ -289,6 +289,8 @@ func (c *Client) GetConversationsByRecipient(ctx context.Context, recipient URN)
 }
 
 func (c *Client) DeleteConversation(ctx context.Context, conversationURN URN) error {
+	c.deleteConversationLock.Lock()
+	defer c.deleteConversationLock.Unlock()
 	url := fmt.Sprintf("%s/%s", linkedInMessagingDashMessengerConversationsURL, url.QueryEscape(conversationURN.String()))
 	req := c.newAuthedRequest(http.MethodDelete, url).
 		WithCSRF().
