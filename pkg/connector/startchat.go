@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/ptr"
 	"maunium.net/go/mautrix"
@@ -62,19 +63,23 @@ func (l *LinkedInClient) ResolveIdentifier(ctx context.Context, identifier strin
 			if err != nil {
 				zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to look up existing DM conversation, creating a new one")
 			}
-			chatInfo := &bridgev2.ChatInfo{
-				Type: ptr.Ptr(database.RoomTypeDM),
-				Members: &bridgev2.ChatMemberList{
-					MemberMap: map[networkid.UserID]bridgev2.ChatMember{},
+			memberMap := make(bridgev2.ChatMemberMap, 2)
+			for _, userID := range []networkid.UserID{l.userID, id} {
+				memberMap.Set(bridgev2.ChatMember{
+					EventSender: l.makeSender(linkedingo.MessagingParticipant{EntityURN: linkedingo.NewURN(userID).AsFsdProfile()}),
+					Membership:  event.MembershipJoin,
+				})
+			}
+			chat = &bridgev2.CreateChatResponse{
+				PortalKey: l.makePendingDMPortalKey(id),
+				PortalInfo: &bridgev2.ChatInfo{
+					Type: ptr.Ptr(database.RoomTypeDM),
+					Members: &bridgev2.ChatMemberList{
+						IsFull:      true,
+						OtherUserID: id,
+						MemberMap:   memberMap,
+					},
 				},
-			}
-			participants := []networkid.UserID{
-				networkid.UserID(identifier),
-			}
-			var err error
-			chat, err = l.createChat(ctx, chatInfo, participants)
-			if err != nil {
-				return nil, wrapLinkedInRespError(fmt.Errorf("failed to create dm chat: %w", err))
 			}
 		}
 	}
@@ -122,7 +127,7 @@ func (l *LinkedInClient) createChat(ctx context.Context, chatInfo *bridgev2.Chat
 			Membership:  event.MembershipJoin,
 		}
 	}
-	resp, err := l.client.NewChat(ctx, ptr.Val(chatInfo.Name), participants)
+	resp, err := l.client.NewChat(ctx, ptr.Val(chatInfo.Name), participants, linkedingo.SendMessageBody{Text: "New chat"}, nil, uuid.NewString())
 
 	if err != nil {
 		return nil, err

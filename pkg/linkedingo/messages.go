@@ -23,7 +23,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/jsontime"
 	"go.mau.fi/util/random"
@@ -242,17 +241,15 @@ func (c *Client) SendMessage(ctx context.Context, conversationURN URN, body Send
 	return &messageSentResponse, nil
 }
 
-func (c *Client) NewChat(ctx context.Context, title string, participants []URN) (*MessageSentResponse, error) {
+func (c *Client) NewChat(ctx context.Context, title string, participants []URN, body SendMessageBody, renderContent []SendRenderContent, transactionID string) (*MessageSentResponse, error) {
 	if c == nil {
 		return nil, ErrClientIsNil
 	}
-	transactionID := uuid.NewString()
 	payload := sendMessagePayload{
 		Message: SendMessage{
-			Body: SendMessageBody{
-				Text: "New chat",
-			},
-			OriginToken: transactionID,
+			Body:                body,
+			RenderContentUnions: renderContent,
+			OriginToken:         transactionID,
 		},
 		MailboxURN:        c.userEntityURN.AsFsdProfile(),
 		TrackingID:        random.String(16),

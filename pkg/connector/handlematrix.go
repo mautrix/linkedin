@@ -81,6 +81,7 @@ func (l *LinkedInClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.
 		return nil, ErrReplyDisabled
 	}
 	l.resyncUserBlock(ctx, msg.Portal, time.Now().Add(-time.Hour))
+	pendingUserID, isPendingDM := parsePendingDMPortalID(msg.Portal.ID)
 	conversationURN := linkedingo.NewURN(msg.Portal.ID)
 
 	// Handle emotes by adding a "*" and the user's name to the message
@@ -233,9 +234,29 @@ func (l *LinkedInClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.
 	if msg.Portal.MessageRequest || needsAccept(msg.Portal) {
 		conversationState = linkedingo.ConversationStateAccepted
 	}
-	resp, err := l.client.SendMessage(ctx, conversationURN, matrixfmt.Parse(ctx, l.matrixParser, msg.Content), renderContent, transactionID, conversationState)
+	body := matrixfmt.Parse(ctx, l.matrixParser, msg.Content)
+	var resp *linkedingo.MessageSentResponse
+	var err error
+	if isPendingDM {
+		resp, err = l.client.NewChat(ctx, "", []linkedingo.URN{linkedingo.NewURN(pendingUserID).AsFsdProfile()}, body, renderContent, transactionID)
+	} else {
+		resp, err = l.client.SendMessage(ctx, conversationURN, body, renderContent, transactionID, conversationState)
+	}
 	if err != nil {
 		return nil, wrapLinkedInError(err)
+	}
+	if isPendingDM && !resp.Data.ConversationURN.IsEmpty() {
+		result, portal, err := l.main.Bridge.ReIDPortal(ctx, msg.Portal.PortalKey, networkid.PortalKey{
+			ID:       networkid.PortalID(resp.Data.ConversationURN.String()),
+			Receiver: l.userLogin.ID,
+		})
+		if err != nil {
+			zerolog.Ctx(ctx).Err(err).Stringer("conversation_urn", resp.Data.ConversationURN).Msg("Failed to re-ID pending DM portal")
+		} else if result == bridgev2.ReIDResultSourceTombstonedIntoTarget {
+			return &bridgev2.MatrixMessageResponse{Pending: true}, nil
+		} else if result == bridgev2.ReIDResultSourceReIDd || result == bridgev2.ReIDResultTargetDeletedAndSourceReIDd {
+			portal.UpdateBridgeInfo(ctx)
+		}
 	}
 	msg.Portal.UpdateInfo(ctx, &bridgev2.ChatInfo{ExtraUpdates: markSentMessage}, l.userLogin, nil, time.Time{})
 	return &bridgev2.MatrixMessageResponse{
@@ -296,6 +317,9 @@ func (l *LinkedInClient) HandleMatrixReadReceipt(ctx context.Context, msg *bridg
 	if !l.IsLoggedIn() {
 		return ErrNotLoggedIn
 	}
+	if _, ok := parsePendingDMPortalID(msg.Portal.ID); ok {
+		return nil
+	}
 	_, err := l.client.MarkConversationRead(ctx, linkedingo.NewURN(msg.Portal.ID))
 	return wrapLinkedInError(err)
 }
@@ -303,6 +327,9 @@ func (l *LinkedInClient) HandleMatrixReadReceipt(ctx context.Context, msg *bridg
 func (l *LinkedInClient) HandleMarkedUnread(ctx context.Context, msg *bridgev2.MatrixMarkedUnread) error {
 	if !l.IsLoggedIn() {
 		return ErrNotLoggedIn
+	}
+	if _, ok := parsePendingDMPortalID(msg.Portal.ID); ok {
+		return nil
 	}
 	conversationURN := linkedingo.NewURN(msg.Portal.ID)
 	var err error
@@ -318,6 +345,9 @@ func (l *LinkedInClient) HandleRoomTag(ctx context.Context, msg *bridgev2.Matrix
 	if !l.IsLoggedIn() {
 		return ErrNotLoggedIn
 	}
+	if _, ok := parsePendingDMPortalID(msg.Portal.ID); ok {
+		return nil
+	}
 	_, isFavorite := msg.Content.Tags[event.RoomTagFavourite]
 	err := l.client.SetConversationStarred(ctx, linkedingo.NewURN(msg.Portal.ID), isFavorite)
 	if !isFavorite && responseStatusCode(err) == http.StatusInternalServerError {
@@ -329,6 +359,9 @@ func (l *LinkedInClient) HandleRoomTag(ctx context.Context, msg *bridgev2.Matrix
 func (l *LinkedInClient) HandleMute(ctx context.Context, msg *bridgev2.MatrixMute) error {
 	if !l.IsLoggedIn() {
 		return ErrNotLoggedIn
+	}
+	if _, ok := parsePendingDMPortalID(msg.Portal.ID); ok {
+		return nil
 	}
 	status := linkedingo.NotificationStatusActive
 	if msg.Content.IsMuted() && msg.Content.GetMutedUntilTime() == event.MutedForever {
@@ -342,13 +375,18 @@ func (l *LinkedInClient) HandleMatrixTyping(ctx context.Context, msg *bridgev2.M
 	if !l.IsLoggedIn() {
 		return ErrNotLoggedIn
 	}
-	if msg.IsTyping && msg.Type == bridgev2.TypingTypeText {
+	if _, ok := parsePendingDMPortalID(msg.Portal.ID); ok {
+		return nil
+	} else if msg.IsTyping && msg.Type == bridgev2.TypingTypeText {
 		return wrapLinkedInError(l.client.StartTyping(ctx, linkedingo.NewURN(msg.Portal.ID)))
 	}
 	return nil
 }
 
 func (l *LinkedInClient) HandleMatrixDeleteChat(ctx context.Context, chat *bridgev2.MatrixDeleteChat) error {
+	if _, ok := parsePendingDMPortalID(chat.Portal.ID); ok {
+		return nil
+	}
 	err := l.client.DeleteConversation(ctx, linkedingo.NewURN(chat.Portal.ID))
 	if responseStatusCode(err) == http.StatusNotFound {
 		zerolog.Ctx(ctx).Debug().Msg("Conversation not found on LinkedIn, deleting portal anyway")
@@ -358,6 +396,9 @@ func (l *LinkedInClient) HandleMatrixDeleteChat(ctx context.Context, chat *bridg
 }
 
 func (l *LinkedInClient) HandleMatrixRoomName(ctx context.Context, msg *bridgev2.MatrixRoomName) (bool, error) {
+	if _, ok := parsePendingDMPortalID(msg.Portal.ID); ok {
+		return false, nil
+	}
 	err := l.client.RenameConversation(ctx, linkedingo.NewURN(msg.Portal.ID), msg.Content.Name)
 	if err != nil {
 		return false, wrapLinkedInError(err)
