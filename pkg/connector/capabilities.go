@@ -198,7 +198,7 @@ func (l *LinkedInClient) GetCapabilities(ctx context.Context, portal *bridgev2.P
 			delete(caps.File, event.CapMsgVoice)
 		case linkedingo.ConversationFeatureAddParticipant:
 			caps.MemberActions[event.MemberActionInvite] = event.CapLevelRejected
-		case linkedingo.ConversationFeatureRemoveParticipant:
+		case linkedingo.ConversationFeatureRemoveParticipant, linkedingo.ConversationFeatureReply:
 			caps.MemberActions[event.MemberActionKick] = event.CapLevelRejected
 		case linkedingo.ConversationFeatureRename:
 			caps.State = caps.State.Clone()

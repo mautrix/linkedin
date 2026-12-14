@@ -153,6 +153,7 @@ type DisabledFeature struct {
 type ConversationFeature string
 
 const (
+	ConversationFeatureReply             ConversationFeature = "REPLY"
 	ConversationFeatureReactions         ConversationFeature = "REACTIONS"
 	ConversationFeatureEditMessage       ConversationFeature = "EDIT_MESSAGE"
 	ConversationFeatureDeleteMessage     ConversationFeature = "DELETE_MESSAGE"
