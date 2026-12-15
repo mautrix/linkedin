@@ -28,7 +28,7 @@ var (
 		"login.step.cookies.instructions",
 		"Enter a JSON object with your cookies, or a cURL command copied from browser devtools. It is recommended that you use a tab opened in Incognito/Private browsing mode and close the browser **before** pasting the cookies.",
 	)
-	msgStepBrowserInstructions             = L.Define("login.step.browser.instructions", "Finish signing in to LinkedIn in the browser, including any verification it requests.")
+	msgStepBrowserInstructions             = L.Define("login.step.browser.instructions", "Sign in to LinkedIn on its page to finish connecting.")
 	msgStepCredentialsInstructions         = L.Define("login.step.credentials.instructions", "Enter your LinkedIn email or phone number and password.")
 	msgStepCredentialsMissingInstructions  = L.Define("login.step.credentials_missing.instructions", "Enter both your LinkedIn email or phone number and password.")
 	msgStepCredentialsRejectedInstructions = L.Define("login.step.credentials_rejected.instructions", "LinkedIn rejected the sign-in. Check your details and try again, or choose the Cookies login method to sign in through a browser.")
