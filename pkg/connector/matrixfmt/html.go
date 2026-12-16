@@ -111,14 +111,14 @@ func (es *EntityString) TrimSpace() *EntityString {
 		}
 		break
 	}
-	cutEnd++
+	cutEnd = max(cutEnd+1, cutStart)
 	if cutStart == 0 && cutEnd == len(es.String) {
 		DebugLog("  -> NOOP\n")
 		return es
 	}
 	newEntities := es.Entities[:0]
 	for _, ent := range es.Entities {
-		ent = *ent.Offset(-cutStart).TruncateEnd(cutEnd)
+		ent = *ent.TruncateStart(cutStart).TruncateEnd(cutEnd).Offset(-cutStart)
 		if ent.Length > 0 {
 			newEntities = append(newEntities, ent)
 		}
@@ -134,6 +134,9 @@ func JoinEntityString(with string, strings ...*EntityString) *EntityString {
 	totalLen := 0
 	totalEntities := 0
 	for _, s := range strings {
+		if s == nil {
+			continue
+		}
 		totalLen += len(s.String)
 		totalEntities += len(s.Entities)
 	}
@@ -391,7 +394,7 @@ func (parser *HTMLParser) isBlockTag(tag string) bool {
 
 func (parser *HTMLParser) nodeToTagAwareString(node *html.Node, ctx Context) *EntityString {
 	strs := parser.nodeToTaggedStrings(node, ctx)
-	var output *EntityString
+	output := &EntityString{}
 	for _, str := range strs {
 		tstr := str.EntityString
 		if parser.isBlockTag(str.tag) {
