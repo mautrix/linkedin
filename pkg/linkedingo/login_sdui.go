@@ -141,16 +141,9 @@ func visitLoginHydration(body []byte, visit func(id string, value any)) error {
 }
 
 func visitFlightRows(data []byte, visit func(id string, value any)) {
-	for row := range bytes.SplitSeq(data, []byte{'\n'}) {
-		id, data, ok := bytes.Cut(row, []byte{':'})
-		if !ok {
-			continue
-		}
-		var value any
-		if json.Unmarshal(data, &value) != nil {
-			continue // Other Flight row types are not action JSON.
-		}
-		visit(string(id), value)
+	rows, textRows := parseFlightStream(data)
+	for _, row := range rows {
+		visit(row.id, expandCompactActions(row.value, textRows, 0))
 	}
 }
 
@@ -421,13 +414,18 @@ type passwordLoginResponse struct {
 }
 
 func parsePasswordLoginResponse(body []byte) (*passwordLoginResponse, error) {
-	for line := range bytes.SplitSeq(body, []byte{'\n'}) {
-		id, data, found := bytes.Cut(line, []byte{':'})
-		if !found || string(id) != "0" {
+	rows, textRows := parseFlightStream(body)
+	for _, row := range rows {
+		if row.id != "0" {
 			continue
 		}
+		expanded := expandCompactActions(row.value, textRows, 0)
+		data, err := json.Marshal(expanded)
+		if err != nil {
+			return nil, fmt.Errorf("failed to marshal expanded login response: %w", err)
+		}
 		var result passwordLoginResponse
-		err := json.Unmarshal(data, &result)
+		err = json.Unmarshal(data, &result)
 		if err != nil {
 			return nil, fmt.Errorf("failed to parse login response: %w", err)
 		} else if result.Response == nil {
