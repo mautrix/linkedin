@@ -101,10 +101,17 @@ func NewPasswordLoginClient(client *http.Client) *PasswordLoginClient {
 
 const maxLoginResponseBytes = 8 << 20
 
+func withoutURL(err error) error {
+	if urlErr, ok := errors.AsType[*url.Error](err); ok {
+		return urlErr.Err
+	}
+	return err
+}
+
 func (c *PasswordLoginClient) request(ctx context.Context, stage, method, path string, body []byte, headers http.Header) ([]byte, *http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+path, bytes.NewReader(body))
 	if err != nil {
-		zerolog.Ctx(ctx).Err(err).Msg("Failed to prepare request")
+		zerolog.Ctx(ctx).Err(withoutURL(err)).Str("stage", stage).Str("method", method).Msg("Failed to prepare request")
 		return nil, nil, &PasswordLoginError{Kind: PasswordLoginUnavailable, Stage: stage}
 	}
 	req.Header = c.headers.Clone()
@@ -116,7 +123,7 @@ func (c *PasswordLoginClient) request(ctx context.Context, stage, method, path s
 		if ctx.Err() != nil {
 			return nil, nil, ctx.Err()
 		}
-		zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to send login request")
+		zerolog.Ctx(ctx).Warn().Err(withoutURL(err)).Str("stage", stage).Str("method", method).Msg("Failed to send login request")
 		return nil, nil, &PasswordLoginError{Kind: PasswordLoginUnavailable, Stage: stage}
 	}
 	defer resp.Body.Close()
