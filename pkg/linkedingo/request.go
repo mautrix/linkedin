@@ -301,7 +301,7 @@ func (a *authedRequest) DoRaw(ctx context.Context) (*http.Response, error) {
 	log := zerolog.Ctx(ctx).With().
 		Int64("req_id", reqID).
 		Str("method", a.method).
-		Stringer("url", a.url).
+		Str("url", redactURL(a.url.String())).
 		Logger()
 	ctx = log.WithContext(ctx)
 
@@ -385,6 +385,10 @@ func (a *authedRequest) doRawRetry(ctx context.Context) (*http.Response, error) 
 
 	resp, err := a.client.http.Do(req)
 	if err != nil {
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			urlErr.URL = redactURL(urlErr.URL)
+		}
 		err = fmt.Errorf("failed to send request: %w", err)
 		if errors.Is(err, ErrTokenInvalidated) {
 			a.client.onAuthRejected(ctx, err)
@@ -396,6 +400,18 @@ func (a *authedRequest) doRawRetry(ctx context.Context) (*http.Response, error) 
 		a.client.onAuthRejected(ctx, fmt.Errorf("%s %s: %w", a.method, a.url.Path, &ResponseError{StatusCode: resp.StatusCode}))
 	}
 	return resp, nil
+}
+
+func redactURL(rawURL string) string {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return ""
+	}
+	if query := parsed.Query(); query.Has("csrfToken") {
+		query.Set("csrfToken", "REDACTED")
+		parsed.RawQuery = query.Encode()
+	}
+	return parsed.String()
 }
 
 func (a *authedRequest) Do(ctx context.Context, out any) (*http.Response, error) {
