@@ -112,7 +112,7 @@ func (l *LinkedInClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.
 
 			filename := getMediaFilename(msg.Content)
 			mime := msg.Content.GetInfo().MimeType
-			if msg.Content.MSC3245Voice != nil && mime != "audio/mp4" {
+			if msg.Content.MsgType == event.MsgAudio && msg.Content.MSC3245Voice != nil && mime != "audio/mp4" {
 				if !ffmpeg.Supported() {
 					return bridgev2.WrapErrorInStatus(errors.New("ffmpeg is required to send voice message")).
 						WithMessage("voice messages aren't supported right now").
@@ -125,6 +125,7 @@ func (l *LinkedInClient) HandleMatrixMessage(ctx context.Context, msg *bridgev2.
 				if err != nil {
 					return fmt.Errorf("%w: %w", bridgev2.ErrMediaConvertFailed, err)
 				}
+				defer os.Remove(outPath)
 				f, err = os.Open(outPath)
 				if err != nil {
 					return err
