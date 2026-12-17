@@ -18,11 +18,13 @@ package linkedinfmt
 
 import (
 	"fmt"
+	"html"
+	"net/url"
 	"strings"
 )
 
 func (m Mention) Format(message string) string {
-	return fmt.Sprintf(`<a href="%s">%s</a>`, m.MXID.URI().MatrixToURL(), m.Name)
+	return fmt.Sprintf(`<a href="%s">%s</a>`, m.MXID.URI().MatrixToURL(), html.EscapeString(m.Name))
 }
 
 func (s Style) Format(message string) string {
@@ -49,9 +51,13 @@ func (s Style) Format(message string) string {
 		return fmt.Sprintf("<sup>%s</sup>", message)
 	case StyleHyperlink:
 		if strings.HasPrefix(s.URL, "https://matrix.to/#") {
-			return s.URL
+			return html.EscapeString(s.URL)
 		}
-		return fmt.Sprintf(`<a href='%s'>%s</a>`, s.URL, message)
+		parsed, err := url.Parse(s.URL)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https" && parsed.Scheme != "mailto") {
+			return message
+		}
+		return fmt.Sprintf(`<a href="%s">%s</a>`, html.EscapeString(s.URL), message)
 	case StyleUnderline:
 		return fmt.Sprintf("<u>%s</u>", message)
 	default:

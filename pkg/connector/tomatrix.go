@@ -113,7 +113,7 @@ func (l *LinkedInClient) convertToMatrix(ctx context.Context, portal *bridgev2.P
 				textPart.Content.EnsureHasHTML()
 				content.EnsureHasHTML()
 				textPart.Content.FormattedBody += fmt.Sprintf("<blockquote><p><strong>%s</strong></p>%s<p>%s</p></blockquote>",
-					senderName,
+					html.EscapeString(senderName),
 					content.FormattedBody,
 					event.TextToHTML(rc.ForwardedMessage.FooterText.Text))
 				textPart.Content.Body += fmt.Sprintf("\n>%s\n%s\n%s",

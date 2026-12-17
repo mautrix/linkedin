@@ -147,7 +147,7 @@ func NewLinkedInClient(ctx context.Context, lc *LinkedInConnector, login *bridge
 			}
 			if userID, ok := lc.Bridge.Matrix.ParseGhostMXID(ui); !ok {
 				return "", "", false
-			} else if ghost, err := lc.Bridge.DB.Ghost.GetByID(ctx, userID); err != nil {
+			} else if ghost, err := lc.Bridge.DB.Ghost.GetByID(ctx, userID); err != nil || ghost == nil {
 				return "", "", false
 			} else {
 				return userID, ghost.Name, true
