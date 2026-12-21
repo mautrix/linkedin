@@ -56,6 +56,8 @@ type LinkedInClient struct {
 	matrixParser      *matrixfmt.HTMLParser
 
 	remoteProfileLock sync.Mutex
+	profileUpdateLock sync.Mutex
+	profileUpdates    []time.Time
 	blockSyncLock     sync.Mutex
 	blockSyncTime     time.Time
 	blockedUsers      atomic.Pointer[map[networkid.UserID]bool]
