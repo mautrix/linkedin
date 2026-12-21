@@ -62,6 +62,9 @@ type LinkedInClient struct {
 
 	ackedMessagesLock sync.Mutex
 	ackedMessages     map[linkedingo.URN]time.Time
+
+	// cookieLock orders saving updated cookies against clearing them
+	cookieLock sync.Mutex
 }
 
 var (
@@ -123,6 +126,9 @@ func NewLinkedInClient(ctx context.Context, lc *LinkedInConnector, login *bridge
 					zerolog.Ctx(ctx).Error().Err(err).Msg("Failed to save sync token")
 				}
 			},
+			CookiesChanged: func() {
+				client.saveCookies(cookies)
+			},
 		},
 	)
 	client.client.SetBrowserHeaders(meta.BrowserHeaders)
@@ -155,6 +161,21 @@ func NewLinkedInClient(ctx context.Context, lc *LinkedInConnector, login *bridge
 		},
 	}
 	return client
+}
+
+func (l *LinkedInClient) saveCookies(jar *linkedingo.StringCookieJar) {
+	log := l.userLogin.Log.With().Str("action", "save cookies").Logger()
+	l.cookieLock.Lock()
+	defer l.cookieLock.Unlock()
+	if !l.client.IsLoggedIn() || l.userLogin.Metadata.(*UserLoginMetadata).Cookies != jar {
+		log.Debug().Msg("Not saving updated cookies of a client that is no longer active")
+		return
+	}
+	if err := l.userLogin.Save(log.WithContext(context.Background())); err != nil {
+		log.Err(err).Msg("Failed to save updated cookies")
+	} else {
+		log.Debug().Msg("Saved updated cookies")
+	}
 }
 
 func (l *LinkedInClient) Connect(ctx context.Context) {

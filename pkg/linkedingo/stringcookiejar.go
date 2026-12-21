@@ -22,6 +22,8 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
+	"slices"
+	"sync"
 
 	"go.mau.fi/util/exerrors"
 	"golang.org/x/net/publicsuffix"
@@ -35,8 +37,14 @@ import (
 // The zero value is not a valid [StringCookieJar]. Use [NewEmptyStringCookieJar] to create
 // a new [StringCookieJar].
 type StringCookieJar struct {
-	http.CookieJar
+	lock sync.RWMutex
+	jar  *cookiejar.Jar
+	// The cookies from before a response removed a session cookie. They're
+	// marshaled instead of the live jar so that saving the login keeps them.
+	lastSession []*http.Cookie
 }
+
+var sessionCookies = []string{"li_at", LinkedInCookieJSESSIONID}
 
 var CookieBaseURL = exerrors.Must(url.Parse("https://www.linkedin.com"))
 
@@ -50,9 +58,11 @@ var (
 
 // NewEmptyStringCookieJar creates an empty [StringCookieJar].
 func NewEmptyStringCookieJar() *StringCookieJar {
-	return &StringCookieJar{
-		CookieJar: exerrors.Must(cookiejar.New(&cookiejar.Options{PublicSuffixList: publicsuffix.List})),
-	}
+	return &StringCookieJar{jar: newCookieJar()}
+}
+
+func newCookieJar() *cookiejar.Jar {
+	return exerrors.Must(cookiejar.New(&cookiejar.Options{PublicSuffixList: publicsuffix.List}))
 }
 
 // NewJarFromCookieHeader creates a [StringCookieJar] from a cookie header string. It
@@ -62,8 +72,50 @@ func NewJarFromCookieHeader(cookieHeader string) (*StringCookieJar, error) {
 	return jar, jar.parseCookieHeaderString(cookieHeader)
 }
 
+func (s *StringCookieJar) Cookies(u *url.URL) []*http.Cookie {
+	s.lock.RLock()
+	defer s.lock.RUnlock()
+	return s.jar.Cookies(u)
+}
+
+func (s *StringCookieJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
+	s.updateCookies(u, cookies)
+}
+
+// updateCookies returns true if the marshaled cookies changed.
+func (s *StringCookieJar) updateCookies(u *url.URL, cookies []*http.Cookie) bool {
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	before := s.jar.Cookies(CookieBaseURL)
+	s.jar.SetCookies(u, cookies)
+	after := s.jar.Cookies(CookieBaseURL)
+	if s.lastSession != nil {
+		if removedSessionCookie(s.lastSession, after) {
+			return false
+		}
+		s.lastSession = nil
+		return true
+	} else if removedSessionCookie(before, after) {
+		s.lastSession = before
+		return false
+	}
+	return !slices.EqualFunc(before, after, func(a, b *http.Cookie) bool {
+		return a.Name == b.Name && a.Value == b.Value
+	})
+}
+
+func removedSessionCookie(before, after []*http.Cookie) bool {
+	for _, name := range sessionCookies {
+		hasName := func(c *http.Cookie) bool { return c.Name == name }
+		if slices.ContainsFunc(before, hasName) && !slices.ContainsFunc(after, hasName) {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *StringCookieJar) UnmarshalJSON(data []byte) (err error) {
-	*s = *NewEmptyStringCookieJar()
+	s.Clear()
 	if data[0] == '"' {
 		var cookieHeader string
 		err = json.Unmarshal(data, &cookieHeader)
@@ -91,11 +143,19 @@ func (s *StringCookieJar) GetCookie(name string) string {
 }
 
 func (s *StringCookieJar) MarshalJSON() ([]byte, error) {
-	return json.Marshal(s.Cookies(CookieBaseURL))
+	s.lock.RLock()
+	defer s.lock.RUnlock()
+	if s.lastSession != nil {
+		return json.Marshal(s.lastSession)
+	}
+	return json.Marshal(s.jar.Cookies(CookieBaseURL))
 }
 
 func (s *StringCookieJar) Clear() {
-	*s = *NewEmptyStringCookieJar()
+	s.lock.Lock()
+	defer s.lock.Unlock()
+	s.jar = newCookieJar()
+	s.lastSession = nil
 }
 
 func (s *StringCookieJar) parseCookieHeaderString(cookieString string) error {
