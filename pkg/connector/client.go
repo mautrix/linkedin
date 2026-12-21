@@ -174,6 +174,7 @@ func (l *LinkedInClient) Connect(ctx context.Context) {
 	if !l.IsLoggedIn() {
 		return
 	}
+	go l.refreshRemoteUsername(ctx)
 	if err := l.client.RealtimeConnect(ctx); err != nil {
 		l.userLogin.BridgeState.Send(status.BridgeState{
 			StateEvent: status.StateBadCredentials,
