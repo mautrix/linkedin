@@ -204,8 +204,9 @@ type ActionResponse struct {
 // MediaUploadMetadata represents a
 // com.linkedin.mediauploader.MediaUploadMetadata object.
 type MediaUploadMetadata struct {
-	URN             URN    `json:"urn,omitempty"`
-	SingleUploadURL string `json:"singleUploadUrl,omitempty"`
+	URN                 URN               `json:"urn,omitempty"`
+	SingleUploadURL     string            `json:"singleUploadUrl,omitempty"`
+	SingleUploadHeaders map[string]string `json:"singleUploadHeaders,omitempty"`
 }
 
 func (c *Client) UploadMedia(ctx context.Context, mediaUploadType MediaUploadType, filename, contentType string, size int, r io.Reader) (URN, error) {

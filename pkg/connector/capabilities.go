@@ -39,6 +39,7 @@ func (*LinkedInConnector) GetCapabilities() *bridgev2.NetworkGeneralCapabilities
 				CreateDM: true,
 				Search:   true,
 			},
+			ProfileUpdate: true,
 			GroupCreation: map[string]bridgev2.GroupTypeCapabilities{
 				"group": {
 					TypeDescription: "a group chat",

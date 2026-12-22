@@ -29,6 +29,9 @@
     * [ ] Name
     * [ ] Avatar
     * [ ] Per-room user nick
+  * [ ] Own profile
+    * [x] Avatar
+    * [ ] ~~Name~~ (LinkedIn limits name changes)
 * LinkedIn → Matrix
   * [x] Message content
     * [x] Text
