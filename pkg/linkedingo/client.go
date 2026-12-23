@@ -21,6 +21,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
+	"net/url"
 	"sync"
 	"sync/atomic"
 
@@ -114,10 +115,21 @@ func NewClient(ctx context.Context, userEntityURN URN, jar *StringCookieJar, pag
 		Transport: &http.Transport{
 			Proxy: http.ProxyFromEnvironment,
 		},
-		Jar:           jar,
+		Jar:           reportingCookieJar{jar, handlers.onCookiesChanged},
 		CheckRedirect: cli.checkHTTPRedirect,
 	}
 	return cli
+}
+
+type reportingCookieJar struct {
+	*StringCookieJar
+	onChange func()
+}
+
+func (j reportingCookieJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
+	if j.updateCookies(u, cookies) {
+		j.onChange()
+	}
 }
 
 func (c *Client) IsLoggedIn() bool {
@@ -143,6 +155,7 @@ type Handlers struct {
 	BadCredentials         func(context.Context, error)
 	DecoratedEvent         func(context.Context, *DecoratedEvent)
 	ConversationsSyncToken func(context.Context, string)
+	CookiesChanged         func()
 }
 
 func (h Handlers) onHeartbeat(ctx context.Context) {
@@ -172,6 +185,12 @@ func (h Handlers) onBadCredentials(ctx context.Context, err error) {
 func (h Handlers) onDecoratedEvent(ctx context.Context, decoratedEvent *DecoratedEvent) {
 	if h.DecoratedEvent != nil {
 		h.DecoratedEvent(ctx, decoratedEvent)
+	}
+}
+
+func (h Handlers) onCookiesChanged() {
+	if h.CookiesChanged != nil {
+		h.CookiesChanged()
 	}
 }
 

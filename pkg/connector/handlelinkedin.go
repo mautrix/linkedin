@@ -34,8 +34,10 @@ func (l *LinkedInClient) onBadCredentials(ctx context.Context, err error) {
 		Info:       map[string]any{"go_error": err.Error()},
 	})
 	if errors.Is(err, linkedingo.ErrTokenInvalidated) {
+		l.cookieLock.Lock()
 		l.userLogin.Metadata.(*UserLoginMetadata).Cookies.Clear()
 		err = l.userLogin.Save(ctx)
+		l.cookieLock.Unlock()
 		if err != nil {
 			zerolog.Ctx(ctx).Err(err).Msg("failed to clear cookies after token invalidation")
 		}
