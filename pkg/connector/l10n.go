@@ -11,6 +11,10 @@ var (
 	msgFlowCookiesDescription  = L.Define("login.flow.cookies.description", "Log in using cookies from linkedin.com")
 	msgFlowPasswordName        = L.Define("login.flow.password.name", "Email and password")
 	msgFlowPasswordDescription = L.Define("login.flow.password.description", "Log in using your email/phone and password")
+	msgFlowGoogleName          = L.Define("login.flow.google.name", "Google")
+	msgFlowGoogleDescription   = L.Define("login.flow.google.description", "Sign in with the Google account linked to your LinkedIn account")
+	msgFlowAppleName           = L.Define("login.flow.apple.name", "Apple")
+	msgFlowAppleDescription    = L.Define("login.flow.apple.description", "Sign in with the Apple account linked to your LinkedIn account")
 
 	msgFieldIdentifierName         = L.Define("login.field.identifier.name", "Email or phone number")
 	msgFieldPasswordName           = L.Define("login.field.password.name", "Password")
@@ -23,15 +27,24 @@ var (
 	msgFieldSignInMethodName       = L.Define("login.field.sign_in_method.name", "Sign-in method")
 	msgOptionContinueInBrowser     = L.Define("login.field.sign_in_method.option.browser", "Continue in browser")
 	msgOptionTryPasswordAgain      = L.Define("login.field.sign_in_method.option.password", "Try email and password again")
+	msgOptionTryGoogleAgain        = L.Define("login.field.sign_in_method.option.google", "Try Google sign-in again")
+	msgOptionTryAppleAgain         = L.Define("login.field.sign_in_method.option.apple", "Try Apple sign-in again")
 
 	msgStepCookiesInstructions = L.Define(
 		"login.step.cookies.instructions",
 		"Enter a JSON object with your cookies, or a cURL command copied from browser devtools. It is recommended that you use a tab opened in Incognito/Private browsing mode and close the browser **before** pasting the cookies.",
 	)
 	msgStepBrowserInstructions             = L.Define("login.step.browser.instructions", "Sign in to LinkedIn on its page to finish connecting.")
+	msgStepSSOGoogleInstructions           = L.Define("login.step.sso.google.instructions", "Sign in with Google in the window that opens.")
+	msgStepSSOGoogleErrorInstructions      = L.Define("login.step.sso.google.error.instructions", "{error}\n\nSign in with Google in the window that opens.", l10n.WithComment("error is a message explaining what went wrong"))
+	msgStepSSOAppleInstructions            = L.Define("login.step.sso.apple.instructions", "Sign in with Apple in the window that opens.")
+	msgStepSSOAppleErrorInstructions       = L.Define("login.step.sso.apple.error.instructions", "{error}\n\nSign in with Apple in the window that opens.", l10n.WithComment("error is a message explaining what went wrong"))
 	msgStepCredentialsInstructions         = L.Define("login.step.credentials.instructions", "Enter your LinkedIn email or phone number and password.")
 	msgStepCredentialsMissingInstructions  = L.Define("login.step.credentials_missing.instructions", "Enter both your LinkedIn email or phone number and password.")
 	msgStepCredentialsRejectedInstructions = L.Define("login.step.credentials_rejected.instructions", "LinkedIn rejected the sign-in. Check your details and try again, or choose the Cookies login method to sign in through a browser.")
+	msgErrSSOInvalidResult                 = L.Define("login.error.sso_invalid_result", "The sign-in window didn't return a valid result. Try again.")
+	msgErrSSOGoogleRejected                = L.Define("login.error.sso_google_rejected", "LinkedIn didn't sign in with that Google account. Make sure it's linked to your LinkedIn account and try again.")
+	msgErrSSOAppleRejected                 = L.Define("login.error.sso_apple_rejected", "LinkedIn didn't sign in with that Apple account. Make sure it's linked to your LinkedIn account and try again.")
 	msgStepEmailCodeInstructions           = L.Define("login.step.email_code.instructions", "LinkedIn sent a verification code to your email address. Enter the six-digit code to finish signing in.")
 	msgStepEmailCodeRejectedInstructions   = L.Define("login.step.email_code_rejected.instructions", "LinkedIn did not accept that code. Check the latest verification email and try again.")
 	msgStepSMSCodeInstructions             = L.Define("login.step.sms_code.instructions", "LinkedIn sent a text message to your phone. Enter the six-digit code to finish signing in.")

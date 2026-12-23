@@ -47,6 +47,16 @@ func (lc *LinkedInConnector) GetLoginFlows() []bridgev2.LoginFlow {
 			Description: msgFlowPasswordDescription.Message(),
 			ID:          FlowIDPassword,
 		},
+		{
+			Name:        msgFlowGoogleName.Message(),
+			Description: msgFlowGoogleDescription.Message(),
+			ID:          FlowIDGoogle,
+		},
+		{
+			Name:        msgFlowAppleName.Message(),
+			Description: msgFlowAppleDescription.Message(),
+			ID:          FlowIDApple,
+		},
 	}
 }
 
@@ -54,6 +64,8 @@ func (l *LinkedInConnector) CreateLogin(ctx context.Context, user *bridgev2.User
 	switch flowID {
 	case FlowIDPassword:
 		return newPasswordLogin(user, l), nil
+	case FlowIDGoogle, FlowIDApple:
+		return newSSOLogin(user, l, flowID), nil
 	case FlowIDCookies:
 		return &CookieLogin{user: user, main: l}, nil
 	default:
@@ -62,8 +74,9 @@ func (l *LinkedInConnector) CreateLogin(ctx context.Context, user *bridgev2.User
 }
 
 type CookieLogin struct {
-	user *bridgev2.User
-	main *LinkedInConnector
+	user     *bridgev2.User
+	main     *LinkedInConnector
+	allowSSO bool
 }
 
 var (
@@ -83,8 +96,20 @@ const cookieLoginBrowserHeaderPrefix = "fi.mau.linkedin.login.header."
 const cookieLoginExtractJS = `(() => {
 	if (!window.__mautrixLinkedInLogin) {
 		window.__mautrixLinkedInLogin = true;
+		const allowSSO = %t;
 		const hide = el => el.style.setProperty("display", "none", "important");
 		const hideSSO = () => {
+			if (allowSSO) {
+				if (!document.querySelector("input")) return;
+				const starts = [...document.querySelectorAll("button")].filter(b => b.textContent.length < 60 && /\bpasskey\b/i.test(b.textContent));
+				for (const start of starts) {
+					let box = start;
+					while (box.parentElement && ![...box.parentElement.querySelectorAll("button, input, iframe")].some(el => !box.contains(el))) box = box.parentElement;
+					if (!box.parentElement || box.style.display === "none") continue;
+					hide(box);
+				}
+				return;
+			}
 			const starts = [
 				...document.querySelectorAll('iframe[src*="accounts.google.com/gsi"]'),
 				...[...document.querySelectorAll("button")].filter(b => b.textContent.length < 60 && /\b(apple|passkey)\b/i.test(b.textContent)),
@@ -110,7 +135,7 @@ const cookieLoginExtractJS = `(() => {
 		const start = () => {
 			if (!document.head) return setTimeout(start, 50);
 			const style = document.createElement("style");
-			style.textContent = ".alternate-signin-container, #checkpointGoogleOneTapContainerId { display: none !important; }";
+			style.textContent = (allowSSO ? "" : ".alternate-signin-container, ") + "#checkpointGoogleOneTapContainerId { display: none !important; }";
 			document.head.appendChild(style);
 			update();
 			new MutationObserver(update).observe(document.documentElement, { childList: true, subtree: true });
@@ -138,7 +163,7 @@ func (c *CookieLogin) Start(ctx context.Context) (*bridgev2.LoginStep, error) {
 		Instructions: msgStepCookiesInstructions.Message(),
 		CookiesParams: &bridgev2.LoginCookiesParams{
 			URL:       "https://www.linkedin.com/login",
-			ExtractJS: fmt.Sprintf(cookieLoginExtractJS, cookieLoginBrowserHeaderPrefix+"user-agent"),
+			ExtractJS: fmt.Sprintf(cookieLoginExtractJS, c.allowSSO, cookieLoginBrowserHeaderPrefix+"user-agent"),
 			// Keep the webview open until the feed loads so it doesn't close
 			// before the user finishes 2FA.
 			WaitForURLPattern: `^https://www\.linkedin\.com/feed.*$`,
@@ -153,7 +178,7 @@ func (c *CookieLogin) Start(ctx context.Context) (*bridgev2.LoginStep, error) {
 							RequestURLRegex: "https://www.linkedin.com",
 						},
 					},
-					Pattern: `\bJSESSIONID=[^;]+`,
+					Pattern: `(\bli_at=[^;]+.*\bJSESSIONID=[^;]+|\bJSESSIONID=[^;]+.*\bli_at=[^;]+)`,
 				},
 				{
 					ID:       CookieLoginXLITrackField,

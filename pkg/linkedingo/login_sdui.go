@@ -75,12 +75,16 @@ type passwordLoginPage struct {
 // parsePasswordLoginPage reads the server's React hydration data as data.
 // There can be several login panels, including Google, passkeys and profile-based login.
 func parsePasswordLoginPage(body []byte) (*passwordLoginPage, error) {
+	return parseLoginPage(body, "AuthenticationType_PASSWORD", "identifier", "password")
+}
+
+func parseLoginPage(body []byte, authType string, requiredFields ...string) (*passwordLoginPage, error) {
 	var page *passwordLoginPage
 	var encryption *loginEncryption
 	passwordEncryptions := map[string]*passwordEncryption{}
 	err := visitLoginHydration(body, func(_ string, value any) {
 		if page == nil {
-			page = findPasswordAction(value, 0)
+			page = findAuthAction(value, authType, requiredFields, 0)
 		}
 		if encryption == nil {
 			encryption = findLoginEncryption(value, 0)
@@ -91,7 +95,7 @@ func parsePasswordLoginPage(body []byte) (*passwordLoginPage, error) {
 		return nil, err
 	}
 	if page == nil {
-		return nil, errors.New("password authentication action was not found")
+		return nil, fmt.Errorf("%s authentication action was not found", authType)
 	}
 	page.Encryption = encryption
 	page.PasswordEncryptions = passwordEncryptions
@@ -232,6 +236,27 @@ func findServerRequest(value any, requestID string, depth int) map[string]any {
 	return nil
 }
 
+func isAllowedAppCompletionStates(payload map[string]any, states []any) bool {
+	if len(states) == 0 {
+		return true
+	}
+	if len(states) != 1 {
+		return false
+	}
+	stateKey := object(object(object(states[0])["key"])["value"])
+	id, _ := stateKey["id"].(string)
+	if stateKey["$case"] != "id" || id == "" {
+		return false
+	}
+	for _, field := range []string{"googleIdToken", "appleAuthorizationCode"} {
+		b := object(payload[field])
+		if b["key"] == id && b["namespace"] == "MemoryNamespace" {
+			return true
+		}
+	}
+	return false
+}
+
 // The password response carries the follow-up authenticate request that LinkedIn's
 // web client sends once the challenge workflow it started reports success.
 func findAppChallengeCompletion(value any, depth int) map[string]any {
@@ -244,7 +269,7 @@ func findAppChallengeCompletion(value any, depth int) map[string]any {
 		payload := object(args["payload"])
 		states, hasStates := args["requestedStateKeys"].([]any)
 		if value["requestId"] == passwordAuthenticationRequest && payload["authenticationType"] == "AuthenticationType_UNKNOWN" &&
-			hasStates && len(states) == 0 && validLoginProof(payload, "chpToken") && validLoginProof(payload, "challengeId") {
+			hasStates && isAllowedAppCompletionStates(payload, states) && validLoginProof(payload, "chpToken") && validLoginProof(payload, "challengeId") {
 			return value
 		}
 		for _, child := range value {
@@ -274,7 +299,7 @@ func findAppChallengeScreen(actions []any) map[string]any {
 	return nil
 }
 
-func findPasswordAction(value any, depth int) *passwordLoginPage {
+func findAuthAction(value any, authType string, requiredFields []string, depth int) *passwordLoginPage {
 	if depth > 100 {
 		return nil
 	}
@@ -282,27 +307,33 @@ func findPasswordAction(value any, depth int) *passwordLoginPage {
 	case map[string]any:
 		args := object(value["requestedArguments"])
 		payload := object(args["payload"])
-		if value["requestId"] == passwordAuthenticationRequest && payload["authenticationType"] == "AuthenticationType_PASSWORD" && payload["isLoginWithProfile"] == false {
+		if value["requestId"] == passwordAuthenticationRequest && payload["authenticationType"] == authType &&
+			(authType != "AuthenticationType_PASSWORD" || payload["isLoginWithProfile"] == false) {
 			page := &passwordLoginPage{
 				Action:    value,
 				Arguments: args,
 				Payload:   payload,
 				ScreenID:  "com.linkedin.sdui.flagshipnav.login.Login",
 			}
-			if _, err := page.binding("identifier"); err == nil {
-				if _, err = page.binding("password"); err == nil {
-					return page
+			valid := true
+			for _, field := range requiredFields {
+				if _, err := page.binding(field); err != nil {
+					valid = false
+					break
 				}
+			}
+			if valid {
+				return page
 			}
 		}
 		for _, child := range value {
-			if result := findPasswordAction(child, depth+1); result != nil {
+			if result := findAuthAction(child, authType, requiredFields, depth+1); result != nil {
 				return result
 			}
 		}
 	case []any:
 		for _, child := range value {
-			if result := findPasswordAction(child, depth+1); result != nil {
+			if result := findAuthAction(child, authType, requiredFields, depth+1); result != nil {
 				return result
 			}
 		}
@@ -329,14 +360,38 @@ func (p *passwordLoginPage) binding(name string) (loginBinding, error) {
 	return loginBinding{Key: key, Namespace: namespace, Encrypted: encrypted}, nil
 }
 
+type loginFieldValue struct {
+	name  string
+	value string
+}
+
 func (p *passwordLoginPage) request(identifier, password string) ([]byte, error) {
-	states := make([]any, 0, 4)
-	for _, field := range []struct{ name, value string }{
-		{"rememberMeOptInCheckboxState", "Checked"},
-		{"apfc", ""},
-		{"identifier", identifier},
-		{"password", password},
-	} {
+	return p.buildRequest(
+		loginFieldValue{"rememberMeOptInCheckboxState", "Checked"},
+		loginFieldValue{"apfc", ""},
+		loginFieldValue{"identifier", identifier},
+		loginFieldValue{"password", password},
+	)
+}
+
+func (p *passwordLoginPage) googleRequest(idToken string) ([]byte, error) {
+	return p.buildRequest(
+		loginFieldValue{"apfc", ""},
+		loginFieldValue{"googleIdToken", idToken},
+		loginFieldValue{"googleSignInType", "btn"},
+	)
+}
+
+func (p *passwordLoginPage) appleRequest(authCode string) ([]byte, error) {
+	return p.buildRequest(
+		loginFieldValue{"apfc", ""},
+		loginFieldValue{"appleAuthorizationCode", authCode},
+	)
+}
+
+func (p *passwordLoginPage) buildRequest(fields ...loginFieldValue) ([]byte, error) {
+	states := make([]any, 0, len(fields))
+	for _, field := range fields {
 		binding, err := p.binding(field.name)
 		if err != nil {
 			return nil, err
@@ -392,6 +447,7 @@ type passwordLoginResponse struct {
 	ChallengeRoute         map[string]any `json:"-"`
 	AppChallenge           map[string]any `json:"-"`
 	AppChallengeCompletion map[string]any `json:"-"`
+	SSOScreenURLs          []string       `json:"-"`
 	Response               *struct {
 		Errors           []json.RawMessage `json:"errors"`
 		IsRetryable      bool              `json:"isRetryable"`
@@ -413,7 +469,7 @@ type passwordLoginResponse struct {
 	} `json:"response"`
 }
 
-func parsePasswordLoginResponse(body []byte) (*passwordLoginResponse, error) {
+func parseLoginResponse(body []byte, sso bool) (*passwordLoginResponse, error) {
 	rows, textRows := parseFlightStream(body)
 	for _, row := range rows {
 		if row.id != "0" {
@@ -436,10 +492,51 @@ func parsePasswordLoginResponse(body []byte) (*passwordLoginResponse, error) {
 				result.InlineCredentialError = true
 			}
 		}
+		if sso {
+			hasError, screenURLs := parseSSOResponseActions(data)
+			if hasError {
+				result.InlineCredentialError = true
+			}
+			result.SSOScreenURLs = screenURLs
+		}
 		result.ChallengeRoute, result.AppChallenge, result.AppChallengeCompletion = findChallengeActions(data)
 		return &result, nil
 	}
 	return nil, errors.New("login response record was not found")
+}
+
+func parseSSOResponseActions(data []byte) (hasError bool, screenURLs []string) {
+	var raw struct {
+		Response struct {
+			CompletionAction struct {
+				Actions []any `json:"actions"`
+			} `json:"completionAction"`
+		} `json:"response"`
+	}
+	if json.Unmarshal(data, &raw) != nil {
+		return false, nil
+	}
+	for _, item := range raw.Response.CompletionAction.Actions {
+		wrapper := object(item)
+		value := object(wrapper["value"])
+		switch wrapper["$type"] {
+		case "proto.sdui.actions.core.ShowToast":
+			if object(value["presetToast"])["category"] == "ToastPresetCategory_ERROR" {
+				hasError = true
+			}
+		case "proto.sdui.actions.core.Navigate":
+			screen := object(object(value["content"])["screen"])
+			screenURL, _ := screen["url"].(string)
+			payload := object(object(screen["requestedArguments"])["payload"])
+			errorKey, _ := payload["errorKey"].(string)
+			if errorKey != "" || strings.Contains(screenURL, "errorKey=") {
+				hasError = true
+			} else if screenURL != "" {
+				screenURLs = append(screenURLs, screenURL)
+			}
+		}
+	}
+	return hasError, screenURLs
 }
 
 // Certain errors are reported inline in the hydration data, rather than as a top-level error.
