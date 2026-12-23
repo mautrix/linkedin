@@ -48,12 +48,14 @@ type passwordCheckpoint interface {
 }
 
 type PasswordLogin struct {
-	user       *bridgev2.User
-	main       *LinkedInConnector
-	clientHTTP http.RoundTripper
-	browser    *CookieLogin
-	checkpoint passwordCheckpoint
-	login      func(context.Context, string, string) (*linkedingo.PasswordLoginSession, error)
+	user        *bridgev2.User
+	main        *LinkedInConnector
+	ssoProvider string
+	clientHTTP  http.RoundTripper
+	browser     *CookieLogin
+	checkpoint  passwordCheckpoint
+	login       func(context.Context, string, string) (*linkedingo.PasswordLoginSession, error)
+	loginSSO    func(context.Context, string) (*linkedingo.PasswordLoginSession, error)
 }
 
 var _ bridgev2.LoginProcessWithParams = (*PasswordLogin)(nil)
@@ -64,6 +66,17 @@ var _ bridgev2.LoginProcessStepCancel = (*PasswordLogin)(nil)
 
 func newPasswordLogin(user *bridgev2.User, main *LinkedInConnector) *PasswordLogin {
 	return &PasswordLogin{user: user, main: main}
+}
+
+func newSSOLogin(user *bridgev2.User, main *LinkedInConnector, provider string) *PasswordLogin {
+	return &PasswordLogin{user: user, main: main, ssoProvider: provider}
+}
+
+func (p *PasswordLogin) initialStep() *bridgev2.LoginStep {
+	if p.ssoProvider != "" {
+		return p.ssoStep(l10n.Message{})
+	}
+	return passwordLoginStep(msgStepCredentialsInstructions.Message())
 }
 
 func passwordLoginStep(instructions l10n.Message) *bridgev2.LoginStep {
@@ -86,8 +99,8 @@ func (p *PasswordLogin) StartWithParams(ctx context.Context, params bridgev2.Log
 	if params.HTTP != nil {
 		p.clientHTTP = params.HTTP
 	}
-	zerolog.Ctx(ctx).Debug().Bool("client_http", p.clientHTTP != nil).Msg("Starting LinkedIn native login")
-	return passwordLoginStep(msgStepCredentialsInstructions.Message()), nil
+	zerolog.Ctx(ctx).Debug().Bool("client_http", p.clientHTTP != nil).Str("sso_provider", p.ssoProvider).Msg("Starting LinkedIn native login")
+	return p.initialStep(), nil
 }
 
 func (p *PasswordLogin) Cancel() {
@@ -143,13 +156,16 @@ func (p *PasswordLogin) SubmitUserInput(ctx context.Context, input map[string]st
 				step.Instructions = msgStepBrowserInstructions.Message()
 			}
 			return step, err
-		case "Try email and password again":
+		case "Try email and password again", "Try Google sign-in again", "Try Apple sign-in again":
 			p.browser = nil
 			p.checkpoint = nil
-			return p.Start(ctx)
+			return p.initialStep(), nil
 		default:
 			return p.fallbackStep(msgStepFallbackInstructions.Message()), nil
 		}
+	}
+	if p.ssoProvider != "" {
+		return p.ssoStep(l10n.Message{}), nil
 	}
 	identifier, password := strings.TrimSpace(input["identifier"]), input["password"]
 	if identifier == "" || password == "" {
@@ -267,6 +283,9 @@ func (p *PasswordLogin) handleLoginError(ctx context.Context, err error) (*bridg
 			return p.fallbackStep(msgStepFallbackAppExpiredInstructions.Message()), nil
 		case "authenticate", "input":
 			p.checkpoint = nil
+			if p.ssoProvider != "" {
+				return p.ssoStep(p.ssoRejectedError()), nil
+			}
 			return passwordLoginStep(msgStepCredentialsRejectedInstructions.Message()), nil
 		case "checkpoint_complete":
 			return p.fallbackStep(msgStepFallbackVerifiedInstructions.Message()), nil
@@ -303,7 +322,14 @@ func (p *PasswordLogin) complete(ctx context.Context, session *linkedingo.Passwo
 }
 
 func (p *PasswordLogin) fallbackStep(instructions l10n.Message) *bridgev2.LoginStep {
-	p.browser = &CookieLogin{user: p.user, main: p.main}
+	p.browser = &CookieLogin{user: p.user, main: p.main, allowSSO: p.ssoProvider != ""}
+	retryOption := bridgev2.LoginInputOption{Value: "Try email and password again", Label: msgOptionTryPasswordAgain.Message()}
+	switch p.ssoProvider {
+	case FlowIDGoogle:
+		retryOption = bridgev2.LoginInputOption{Value: "Try Google sign-in again", Label: msgOptionTryGoogleAgain.Message()}
+	case FlowIDApple:
+		retryOption = bridgev2.LoginInputOption{Value: "Try Apple sign-in again", Label: msgOptionTryAppleAgain.Message()}
+	}
 	return &bridgev2.LoginStep{
 		Type:         bridgev2.LoginStepTypeUserInput,
 		StepID:       PasswordLoginFallbackStepID,
@@ -314,15 +340,18 @@ func (p *PasswordLogin) fallbackStep(instructions l10n.Message) *bridgev2.LoginS
 			Name: msgFieldSignInMethodName.Message(),
 			Options: []bridgev2.LoginInputOption{
 				{Value: "Continue in browser", Label: msgOptionContinueInBrowser.Message()},
-				{Value: "Try email and password again", Label: msgOptionTryPasswordAgain.Message()},
+				retryOption,
 			},
 		}}},
 	}
 }
 
 func (p *PasswordLogin) SubmitCookies(ctx context.Context, cookies map[string]string) (*bridgev2.LoginStep, error) {
-	if p.browser == nil {
-		return nil, ErrLoginUnknown.WithLoginErrorKind(mautrix.LoginErrorKindInternal)
+	if p.browser != nil {
+		return p.browser.SubmitCookies(ctx, cookies)
 	}
-	return p.browser.SubmitCookies(ctx, cookies)
+	if p.ssoProvider != "" {
+		return p.submitSSOCookies(ctx, cookies)
+	}
+	return nil, ErrLoginUnknown.WithLoginErrorKind(mautrix.LoginErrorKindInternal)
 }

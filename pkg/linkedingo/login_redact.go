@@ -51,6 +51,7 @@ func makeLoginRedactPolicy() redact.Policy {
 		"chptoken", "vcd", "challengeid", "challengedata", "challengedetails",
 		"requestsubmissionid", "flowtreeid", "pageinstance", "encryptionsalt", "apfc", "_s",
 		"encryptedchallengeviewdata", "encryptedrecognizeddeviceflag",
+		"googleidtoken", "appleauthorizationcode",
 	} {
 		p.SensitiveKeys[key] = true
 	}

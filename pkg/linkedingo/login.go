@@ -159,7 +159,7 @@ func (c *PasswordLoginClient) request(ctx context.Context, stage, method, path s
 	return data, resp, nil
 }
 
-func (c *PasswordLoginClient) bootstrap(ctx context.Context) (*passwordLoginPage, http.Header, error) {
+func (c *PasswordLoginClient) bootstrap(ctx context.Context, authType string, requiredFields ...string) (*passwordLoginPage, http.Header, error) {
 	path := "/login"
 	for range 5 {
 		data, resp, err := c.request(ctx, "bootstrap", http.MethodGet, path, nil, http.Header{
@@ -185,7 +185,7 @@ func (c *PasswordLoginClient) bootstrap(ctx context.Context) (*passwordLoginPage
 		if resp.StatusCode != http.StatusOK {
 			return nil, nil, &PasswordLoginError{Kind: PasswordLoginBadResponse, Stage: "bootstrap", Status: resp.StatusCode}
 		}
-		page, err := parsePasswordLoginPage(data)
+		page, err := parseLoginPage(data, authType, requiredFields...)
 		if err != nil {
 			return nil, nil, &PasswordLoginError{Kind: PasswordLoginUnsupported, Stage: "bootstrap", Status: resp.StatusCode}
 		}
@@ -199,11 +199,8 @@ func (c *PasswordLoginClient) sameOrigin(location *url.URL) bool {
 	return location.Scheme == base.Scheme && location.Host == base.Host && location.User == nil
 }
 
-func (c *PasswordLoginClient) Login(ctx context.Context, identifier, password string) (*PasswordLoginSession, error) {
-	if strings.TrimSpace(identifier) == "" || password == "" {
-		return nil, &PasswordLoginError{Kind: PasswordLoginRejected, Stage: "input"}
-	}
-	page, bootstrapHeaders, err := c.bootstrap(ctx)
+func (c *PasswordLoginClient) authenticate(ctx context.Context, authType string, requiredFields []string, build func(*passwordLoginPage) ([]byte, error)) (*PasswordLoginSession, error) {
+	page, bootstrapHeaders, err := c.bootstrap(ctx, authType, requiredFields...)
 	if err != nil {
 		return nil, err
 	}
@@ -213,12 +210,41 @@ func (c *PasswordLoginClient) Login(ctx context.Context, identifier, password st
 	if screen := bootstrapHeaders.Get("X-Li-Leaf-Screen-Id"); strings.HasPrefix(screen, "com.linkedin.sdui.") {
 		page.ScreenID = screen
 	}
-	body, err := page.request(identifier, password)
+	body, err := build(page)
 	if err != nil {
-		zerolog.Ctx(ctx).Err(err).Msg("Failed to prepare password submit request")
+		zerolog.Ctx(ctx).Err(err).Str("auth_type", authType).Msg("Failed to prepare login submit request")
 		return nil, &PasswordLoginError{Kind: PasswordLoginUnsupported, Stage: "request"}
 	}
-	return c.postAuthentication(ctx, passwordAuthenticationRequest, body, bootstrapHeaders, "authenticate", "/login")
+	return c.postAuthenticationForAuth(ctx, passwordAuthenticationRequest, body, bootstrapHeaders, "authenticate", "/login", authType != "AuthenticationType_PASSWORD")
+}
+
+func (c *PasswordLoginClient) Login(ctx context.Context, identifier, password string) (*PasswordLoginSession, error) {
+	if strings.TrimSpace(identifier) == "" || password == "" {
+		return nil, &PasswordLoginError{Kind: PasswordLoginRejected, Stage: "input"}
+	}
+	return c.authenticate(ctx, "AuthenticationType_PASSWORD", []string{"identifier", "password"}, func(page *passwordLoginPage) ([]byte, error) {
+		return page.request(identifier, password)
+	})
+}
+
+func (c *PasswordLoginClient) LoginWithGoogle(ctx context.Context, idToken string) (*PasswordLoginSession, error) {
+	idToken = strings.TrimSpace(idToken)
+	if idToken == "" {
+		return nil, &PasswordLoginError{Kind: PasswordLoginRejected, Stage: "input"}
+	}
+	return c.authenticate(ctx, "AuthenticationType_GOOGLE", []string{"googleIdToken", "googleSignInType"}, func(page *passwordLoginPage) ([]byte, error) {
+		return page.googleRequest(idToken)
+	})
+}
+
+func (c *PasswordLoginClient) LoginWithApple(ctx context.Context, authCode string) (*PasswordLoginSession, error) {
+	authCode = strings.TrimSpace(authCode)
+	if authCode == "" {
+		return nil, &PasswordLoginError{Kind: PasswordLoginRejected, Stage: "input"}
+	}
+	return c.authenticate(ctx, "AuthenticationType_APPLE", []string{"appleAuthorizationCode"}, func(page *passwordLoginPage) ([]byte, error) {
+		return page.appleRequest(authCode)
+	})
 }
 
 func (c *PasswordLoginClient) rscHeaders(bootstrapHeaders http.Header, refererPath, pageKey string) http.Header {
@@ -261,6 +287,10 @@ func (c *PasswordLoginClient) rscHeaders(bootstrapHeaders http.Header, refererPa
 }
 
 func (c *PasswordLoginClient) postAuthentication(ctx context.Context, requestID string, body []byte, bootstrapHeaders http.Header, stage, refererPath string) (*PasswordLoginSession, error) {
+	return c.postAuthenticationForAuth(ctx, requestID, body, bootstrapHeaders, stage, refererPath, false)
+}
+
+func (c *PasswordLoginClient) postAuthenticationForAuth(ctx context.Context, requestID string, body []byte, bootstrapHeaders http.Header, stage, refererPath string, sso bool) (*PasswordLoginSession, error) {
 	defer clear(body)
 	headers := c.rscHeaders(bootstrapHeaders, refererPath, "d_flagship3_login")
 	if headers == nil {
@@ -276,7 +306,7 @@ func (c *PasswordLoginClient) postAuthentication(ctx context.Context, requestID 
 		}
 		return nil, &PasswordLoginError{Kind: PasswordLoginChallenge, Stage: stage, Status: resp.StatusCode}
 	}
-	result, err := parsePasswordLoginResponse(data)
+	result, err := parseLoginResponse(data, sso)
 	if err != nil {
 		zerolog.Ctx(ctx).Err(err).Msg("Failed to parse password login response")
 		return nil, &PasswordLoginError{Kind: PasswordLoginBadResponse, Stage: stage, Status: resp.StatusCode}
@@ -287,14 +317,21 @@ func (c *PasswordLoginClient) postAuthentication(ctx context.Context, requestID 
 	if result.AppChallengeCompletion != nil {
 		c.appChallengeCompletion = result.AppChallengeCompletion
 	}
+	locations := make([]string, 0, len(result.Response.CompletionAction.Actions)+len(result.SSOScreenURLs))
 	for _, action := range result.Response.CompletionAction.Actions {
-		location := action.Value.Content.URL.URLValue.URL
+		locations = append(locations, action.Value.Content.URL.URLValue.URL)
+	}
+	locations = append(locations, result.SSOScreenURLs...)
+	for _, location := range locations {
 		parsed, err := url.Parse(location)
 		if err != nil || parsed.User != nil || (parsed.IsAbs() && !c.sameOrigin(parsed)) || parsed.Host != "" && !parsed.IsAbs() {
 			continue
 		}
 		if strings.HasPrefix(parsed.Path, "/checkpoint/") || parsed.Path == "/authwall" {
 			return nil, c.checkpointError(ctx, parsed, stage, resp.StatusCode)
+		}
+		if sso && (strings.HasPrefix(parsed.Path, "/signup") || strings.HasPrefix(parsed.Path, "/reg/") || strings.HasPrefix(parsed.Path, "/start/")) {
+			return nil, &PasswordLoginError{Kind: PasswordLoginRejected, Stage: stage, Status: resp.StatusCode}
 		}
 		if (parsed.Path == "/feed/" || parsed.Path == "/feed") && c.jar.GetCookie("li_at") != "" && c.jar.GetCookie(LinkedInCookieJSESSIONID) != "" {
 			if err = ctx.Err(); err != nil {
