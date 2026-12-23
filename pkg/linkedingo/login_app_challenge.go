@@ -229,6 +229,33 @@ func (c *PasswordCheckpoint) waitForAppChallenge(ctx context.Context) (*Password
 	}
 }
 
+func (c *PasswordCheckpoint) completionStates() ([]any, bool) {
+	args := object(c.app.completion["requestedArguments"])
+	requested, _ := args["requestedStateKeys"].([]any)
+	if len(requested) == 0 {
+		return []any{}, true
+	}
+	if len(requested) != 1 || c.client.ssoField == nil {
+		return nil, false
+	}
+	stateKey := object(object(object(requested[0])["key"])["value"])
+	id, _ := stateKey["id"].(string)
+	b := object(object(args["payload"])[c.client.ssoField.name])
+	if stateKey["$case"] != "id" || id == "" || b["key"] != id || b["namespace"] != "MemoryNamespace" {
+		return nil, false
+	}
+	return []any{map[string]any{
+		"key":               id,
+		"namespace":         "MemoryNamespace",
+		"value":             c.client.ssoField.value,
+		"originalProtoCase": "stringValue",
+		"protoKey": map[string]any{
+			"$type": "proto.sdui.Key",
+			"value": map[string]any{"$case": "id", "id": id},
+		},
+	}}, true
+}
+
 func (c *PasswordCheckpoint) verifyAppChallenge(ctx context.Context, verify map[string]any, headers http.Header) (*PasswordLoginSession, error) {
 	args := object(object(object(verify["requestedArguments"])["payload"])["linkedInAppChallengeArgs"])
 	if args["isRejectedFromExistingDevice"] == true {
@@ -240,10 +267,14 @@ func (c *PasswordCheckpoint) verifyAppChallenge(ctx context.Context, verify map[
 	} else if !hasStringValue(response, "Resolved", 0) {
 		return nil, &PasswordLoginError{Kind: PasswordLoginChallenge, Stage: "app_verify", Status: resp.StatusCode}
 	}
-	body, err := marshalLoginAction(c.app.completion, []any{}, "com.linkedin.sdui.flagshipnav.login.Login")
+	states, ok := c.completionStates()
+	if !ok {
+		return nil, &PasswordLoginError{Kind: PasswordLoginUnsupported, Stage: "app_complete"}
+	}
+	body, err := marshalLoginAction(c.app.completion, states, "com.linkedin.sdui.flagshipnav.login.Login")
 	if err != nil {
 		zerolog.Ctx(ctx).Err(err).Msg("Failed to marshal app challenge completion")
 		return nil, &PasswordLoginError{Kind: PasswordLoginUnsupported, Stage: "app_complete"}
 	}
-	return c.client.postAuthentication(ctx, passwordAuthenticationRequest, body, c.headers, "app_complete", c.path)
+	return c.client.postAuthenticationForAuth(ctx, passwordAuthenticationRequest, body, c.headers, "app_complete", c.path, c.client.ssoField != nil)
 }

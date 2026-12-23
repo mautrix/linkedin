@@ -236,6 +236,27 @@ func findServerRequest(value any, requestID string, depth int) map[string]any {
 	return nil
 }
 
+func isAllowedAppCompletionStates(payload map[string]any, states []any) bool {
+	if len(states) == 0 {
+		return true
+	}
+	if len(states) != 1 {
+		return false
+	}
+	stateKey := object(object(object(states[0])["key"])["value"])
+	id, _ := stateKey["id"].(string)
+	if stateKey["$case"] != "id" || id == "" {
+		return false
+	}
+	for _, field := range []string{"googleIdToken", "appleAuthorizationCode"} {
+		b := object(payload[field])
+		if b["key"] == id && b["namespace"] == "MemoryNamespace" {
+			return true
+		}
+	}
+	return false
+}
+
 // The password response carries the follow-up authenticate request that LinkedIn's
 // web client sends once the challenge workflow it started reports success.
 func findAppChallengeCompletion(value any, depth int) map[string]any {
@@ -248,7 +269,7 @@ func findAppChallengeCompletion(value any, depth int) map[string]any {
 		payload := object(args["payload"])
 		states, hasStates := args["requestedStateKeys"].([]any)
 		if value["requestId"] == passwordAuthenticationRequest && payload["authenticationType"] == "AuthenticationType_UNKNOWN" &&
-			hasStates && len(states) == 0 && validLoginProof(payload, "chpToken") && validLoginProof(payload, "challengeId") {
+			hasStates && isAllowedAppCompletionStates(payload, states) && validLoginProof(payload, "chpToken") && validLoginProof(payload, "challengeId") {
 			return value
 		}
 		for _, child := range value {

@@ -77,6 +77,7 @@ type PasswordLoginClient struct {
 	baseURL string
 
 	appChallengeCompletion map[string]any
+	ssoField               *loginFieldValue
 }
 
 func NewPasswordLoginClient(client *http.Client) *PasswordLoginClient {
@@ -222,6 +223,7 @@ func (c *PasswordLoginClient) Login(ctx context.Context, identifier, password st
 	if strings.TrimSpace(identifier) == "" || password == "" {
 		return nil, &PasswordLoginError{Kind: PasswordLoginRejected, Stage: "input"}
 	}
+	c.ssoField = nil
 	return c.authenticate(ctx, "AuthenticationType_PASSWORD", []string{"identifier", "password"}, func(page *passwordLoginPage) ([]byte, error) {
 		return page.request(identifier, password)
 	})
@@ -232,6 +234,7 @@ func (c *PasswordLoginClient) LoginWithGoogle(ctx context.Context, idToken strin
 	if idToken == "" {
 		return nil, &PasswordLoginError{Kind: PasswordLoginRejected, Stage: "input"}
 	}
+	c.ssoField = &loginFieldValue{name: "googleIdToken", value: idToken}
 	return c.authenticate(ctx, "AuthenticationType_GOOGLE", []string{"googleIdToken", "googleSignInType"}, func(page *passwordLoginPage) ([]byte, error) {
 		return page.googleRequest(idToken)
 	})
@@ -242,6 +245,7 @@ func (c *PasswordLoginClient) LoginWithApple(ctx context.Context, authCode strin
 	if authCode == "" {
 		return nil, &PasswordLoginError{Kind: PasswordLoginRejected, Stage: "input"}
 	}
+	c.ssoField = &loginFieldValue{name: "appleAuthorizationCode", value: authCode}
 	return c.authenticate(ctx, "AuthenticationType_APPLE", []string{"appleAuthorizationCode"}, func(page *passwordLoginPage) ([]byte, error) {
 		return page.appleRequest(authCode)
 	})
