@@ -448,10 +448,6 @@ type passwordLoginResponse struct {
 	} `json:"response"`
 }
 
-func parsePasswordLoginResponse(body []byte) (*passwordLoginResponse, error) {
-	return parseLoginResponse(body, false)
-}
-
 func parseLoginResponse(body []byte, sso bool) (*passwordLoginResponse, error) {
 	rows, textRows := parseFlightStream(body)
 	for _, row := range rows {
