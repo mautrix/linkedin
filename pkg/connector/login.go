@@ -246,7 +246,8 @@ func (lc *LinkedInConnector) completeLinkedInLogin(ctx context.Context, user *br
 			},
 			RemoteName: remoteName,
 			RemoteProfile: status.RemoteProfile{
-				Name: remoteName,
+				Username: remoteUsername(profile.MiniProfile),
+				Name:     remoteName,
 				// Avatar: mxcURI,
 			},
 		},

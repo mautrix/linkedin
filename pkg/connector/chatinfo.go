@@ -92,16 +92,47 @@ func (l *LinkedInClient) makeRemoteProfileUpdater(member *linkedingo.MemberParti
 		l.userLogin.RemoteName = name
 		l.userLogin.RemoteProfile.Name = name
 		l.userLogin.RemoteProfile.Avatar = ghost.AvatarMXC
-		err := l.userLogin.Save(ctx)
-		if err != nil {
-			zerolog.Ctx(ctx).Err(err).Msg("Failed to save remote profile")
-		}
-		if l.userLogin.BridgeState.GetPrevUnsent().StateEvent == status.StateConnected {
-			l.userLogin.BridgeState.Send(status.BridgeState{StateEvent: status.StateConnected})
-		}
-		zerolog.Ctx(ctx).Info().Msg("Remote profile updated")
+		l.saveRemoteProfile(ctx)
 		return false
 	}
+}
+
+func (l *LinkedInClient) saveRemoteProfile(ctx context.Context) {
+	err := l.userLogin.Save(ctx)
+	if err != nil {
+		zerolog.Ctx(ctx).Err(err).Msg("Failed to save remote profile")
+	}
+	if l.userLogin.BridgeState.GetPrevUnsent().StateEvent == status.StateConnected {
+		l.userLogin.BridgeState.Send(status.BridgeState{StateEvent: status.StateConnected})
+	}
+	zerolog.Ctx(ctx).Info().Msg("Remote profile updated")
+}
+
+func remoteUsername(profile linkedingo.MiniProfile) string {
+	username := profile.PublicIdentifier
+	if username == profile.EntityURN.ID() || username == profile.DashEntityURN.ID() {
+		return ""
+	}
+	return username
+}
+
+func (l *LinkedInClient) refreshRemoteUsername(ctx context.Context) {
+	profile, err := l.client.GetCurrentUserProfile(ctx)
+	if err != nil {
+		zerolog.Ctx(ctx).Warn().Err(err).Msg("Failed to fetch own profile to refresh username")
+		return
+	}
+	if networkid.UserID(profile.MiniProfile.EntityURN.ID()) != l.userID {
+		return
+	}
+	username := remoteUsername(profile.MiniProfile)
+	l.remoteProfileLock.Lock()
+	defer l.remoteProfileLock.Unlock()
+	if username == "" || l.userLogin.RemoteProfile.Username == username {
+		return
+	}
+	l.userLogin.RemoteProfile.Username = username
+	l.saveRemoteProfile(ctx)
 }
 
 func (l *LinkedInClient) conversationToChatInfo(conv linkedingo.Conversation) (ci bridgev2.ChatInfo, userInChat bool) {
