@@ -12,6 +12,7 @@ import (
 	"maunium.net/go/mautrix/bridgev2/networkid"
 	"maunium.net/go/mautrix/bridgev2/status"
 	"maunium.net/go/mautrix/event"
+	"maunium.net/go/mautrix/id"
 
 	"go.mau.fi/mautrix-linkedin/pkg/linkedingo"
 )
@@ -194,7 +195,7 @@ func (l *LinkedInClient) conversationToChatInfo(conv linkedingo.Conversation) (c
 		sender := l.makeSender(participant)
 		var powerLevel *int
 		if sender.IsFromMe {
-			powerLevel = ptr.Ptr(moderatorPL)
+			powerLevel = ownPowerLevels(ci.Members.PowerLevels, replyDisabled, l.userLogin.UserMXID, l.main.Bridge.Matrix.FormatGhostMXID(sender.Sender))
 		} else if replyDisabled {
 			powerLevel = ptr.Ptr(replyDisabledSendPL)
 		} else if conv.DisabledFeatures != nil {
@@ -209,6 +210,33 @@ func (l *LinkedInClient) conversationToChatInfo(conv linkedingo.Conversation) (c
 	}
 
 	return
+}
+
+// ownPowerLevels sets the power levels of the user's own side of a
+// conversation, and returns the level for the user's own member entry.
+//
+// bridgev2 gives the level of a member entry to the Matrix user AND to the
+// ghost that sends for that member. With no double puppet, the user's own
+// messages (live ones from another device, and every own message in a
+// backfill) are sent by the user's own ghost. In a conversation with replies
+// disabled, the send level is replyDisabledSendPL. A ghost at moderatorPL
+// cannot post there, so the forward backfill stopped at the first own message
+// with M_FORBIDDEN, and every later message of that batch was lost.
+//
+// So with replies disabled the own entry gets no level. The Matrix user keeps
+// moderatorPL and stays read-only, and the own ghost gets the send level, so
+// it can post the user's own history. Both go through ExtraUsers.
+func ownPowerLevels(pls *bridgev2.PowerLevelOverrides, replyDisabled bool, userMXID, ownGhostMXID id.UserID) *int {
+	if !replyDisabled {
+		return ptr.Ptr(moderatorPL)
+	}
+	if userMXID != "" {
+		pls.SetExtraUser(userMXID, moderatorPL)
+	}
+	if ownGhostMXID != "" {
+		pls.SetExtraUser(ownGhostMXID, replyDisabledSendPL)
+	}
+	return nil
 }
 
 func (l *LinkedInClient) connectionStatus(participants []linkedingo.MessagingParticipant) (connected, known bool) {
