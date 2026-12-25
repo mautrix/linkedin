@@ -221,9 +221,10 @@ func (c *Client) SendMessage(ctx context.Context, conversationURN URN, body Send
 			ConversationURN:     &conversationURN,
 			OriginToken:         transactionID,
 		},
-		MailboxURN:        c.userEntityURN.WithPrefix("urn", "li", "fsd_profile"),
-		TrackingID:        random.String(16),
-		ConversationState: conversationState,
+		MailboxURN:                   c.userEntityURN.WithPrefix("urn", "li", "fsd_profile"),
+		TrackingID:                   random.String(16),
+		DedupeByClientGeneratedToken: transactionID != "",
+		ConversationState:            conversationState,
 	}
 
 	var messageSentResponse MessageSentResponse
@@ -251,10 +252,11 @@ func (c *Client) NewChat(ctx context.Context, title string, participants []URN, 
 			RenderContentUnions: renderContent,
 			OriginToken:         transactionID,
 		},
-		MailboxURN:        c.userEntityURN.AsFsdProfile(),
-		TrackingID:        random.String(16),
-		HostRecipientURNs: participants,
-		ConversationTitle: title,
+		MailboxURN:                   c.userEntityURN.AsFsdProfile(),
+		TrackingID:                   random.String(16),
+		DedupeByClientGeneratedToken: transactionID != "",
+		HostRecipientURNs:            participants,
+		ConversationTitle:            title,
 	}
 
 	var messageSentResponse MessageSentResponse
