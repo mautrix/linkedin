@@ -87,9 +87,10 @@ func (l *LinkedInClient) FetchMessages(ctx context.Context, fetchParams bridgev2
 	convURN := linkedingo.NewURN(fetchParams.Portal.ID)
 	var messages []linkedingo.Message
 	messageRetries := missingDataRetries
+	queueCfg := l.main.Bridge.Config.Backfill.Queue
 	bundled := usableBundledMessages(fetchParams.BundledData)
 	useBundled := fetchParams.Forward && fetchParams.AnchorMessage == nil && len(bundled) > 0 &&
-		(l.main.Bridge.Config.Backfill.Queue.AnyEnabled() || len(bundled) >= fetchParams.Count)
+		((queueCfg.AnyEnabled() && queueCfg.MaxBatches != 0) || len(bundled) >= fetchParams.Count)
 	if useBundled {
 		messages = bundled
 	} else if fetchParams.Cursor != "" {
