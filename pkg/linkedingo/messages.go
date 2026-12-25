@@ -256,7 +256,7 @@ func (c *Client) NewChat(ctx context.Context, title string, participants []URN, 
 		TrackingID:                   random.String(16),
 		DedupeByClientGeneratedToken: transactionID != "",
 		HostRecipientURNs:            participants,
-		ConversationTitle: title,
+		ConversationTitle:            title,
 	}
 
 	var messageSentResponse MessageSentResponse
