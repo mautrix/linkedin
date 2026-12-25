@@ -25,6 +25,7 @@ import (
 	"github.com/rs/zerolog"
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/networkid"
+	"maunium.net/go/mautrix/bridgev2/simplevent"
 
 	"go.mau.fi/mautrix-linkedin/pkg/linkedingo"
 )
@@ -57,6 +58,18 @@ func retryMissingData[T any](ctx context.Context, logMsg string, retriesLeft *in
 	}
 }
 
+func usableBundledMessages(data any) []linkedingo.Message {
+	bundled, _ := data.([]linkedingo.Message)
+	bundled = slices.DeleteFunc(slices.Clone(bundled), func(msg linkedingo.Message) bool {
+		return msg.MessageBodyRenderFormat == linkedingo.MessageBodyRenderFormatRecalled ||
+			msg.EntityURN.IsEmpty() || msg.DeliveredAt.IsZero() || msg.Sender.EntityURN.IsEmpty()
+	})
+	slices.SortFunc(bundled, func(a, b linkedingo.Message) int {
+		return a.DeliveredAt.Compare(b.DeliveredAt.Time)
+	})
+	return bundled
+}
+
 func (l *LinkedInClient) FetchMessages(ctx context.Context, fetchParams bridgev2.FetchMessagesParams) (*bridgev2.FetchMessagesResponse, error) {
 	log := zerolog.Ctx(ctx).With().Str("method", "fetch_messages").Logger()
 	ctx = log.WithContext(ctx)
@@ -74,7 +87,13 @@ func (l *LinkedInClient) FetchMessages(ctx context.Context, fetchParams bridgev2
 	convURN := linkedingo.NewURN(fetchParams.Portal.ID)
 	var messages []linkedingo.Message
 	messageRetries := missingDataRetries
-	if fetchParams.Cursor != "" {
+	queueCfg := l.main.Bridge.Config.Backfill.Queue
+	bundled := usableBundledMessages(fetchParams.BundledData)
+	useBundled := fetchParams.Forward && fetchParams.AnchorMessage == nil && len(bundled) > 0 &&
+		((queueCfg.AnyEnabled() && queueCfg.MaxBatches != 0) || len(bundled) >= fetchParams.Count)
+	if useBundled {
+		messages = bundled
+	} else if fetchParams.Cursor != "" {
 		msgs, err := retryMissingData(ctx, "LinkedIn returned no messages, retrying after the per-minute limit resets", &messageRetries, func() (*linkedingo.CollectionResponse[linkedingo.MessageMetadata, linkedingo.Message], error) {
 			return l.client.GetMessagesWithPrevCursor(ctx, convURN, string(fetchParams.Cursor), fetchParams.Count)
 		})
@@ -180,13 +199,39 @@ func (l *LinkedInClient) FetchMessages(ctx context.Context, fetchParams bridgev2
 		}
 	}
 
-	if fetchParams.Forward && slices.ContainsFunc(messages, l.isOwnMessage) {
-		portal.UpdateInfo(ctx, &bridgev2.ChatInfo{ExtraUpdates: markSentMessage}, l.userLogin, nil, time.Time{})
+	if useBundled && !slices.ContainsFunc(resp.Messages, func(msg *bridgev2.BackfillMessage) bool { return len(msg.Parts) > 0 }) {
+		fetchParams.BundledData = nil
+		return l.FetchMessages(ctx, fetchParams)
+	}
+
+	if slices.ContainsFunc(messages, l.isOwnMessage) {
+		sentMessageInfo := &bridgev2.ChatInfo{ExtraUpdates: markSentMessage}
+		if fetchParams.Forward {
+			portal.UpdateInfo(ctx, sentMessageInfo, l.userLogin, nil, time.Time{})
+		} else {
+			go l.main.Bridge.QueueRemoteEvent(l.userLogin, &simplevent.ChatInfoChange{
+				EventMeta:      simplevent.EventMeta{Type: bridgev2.RemoteEventChatInfoChange, PortalKey: portal.PortalKey},
+				ChatInfoChange: &bridgev2.ChatInfoChange{ChatInfo: sentMessageInfo},
+			})
+		}
 	}
 
 	resp.HasMore = len(resp.Messages) > 0 || (skippedRecalled && resp.Cursor != "" && resp.Cursor != fetchParams.Cursor)
 	if !resp.MarkRead && !lastRead.Time.IsZero() {
 		resp.ReadUpTo = lastRead.Time
+		if !fetchParams.Forward && stopAt.After(lastRead.Time) && !resp.Messages[0].Timestamp.After(lastRead.Time) {
+			resp.CompleteCallback = func() {
+				go l.main.Bridge.QueueRemoteEvent(l.userLogin, &simplevent.Receipt{
+					EventMeta: simplevent.EventMeta{
+						Type:      bridgev2.RemoteEventReadReceipt,
+						PortalKey: portal.PortalKey,
+						Sender:    bridgev2.EventSender{IsFromMe: true, Sender: l.userID, SenderLogin: l.userLogin.ID},
+						Timestamp: lastRead.Time,
+					},
+					ReadUpTo: lastRead.Time,
+				})
+			}
+		}
 	}
 	if fetchParams.Forward && len(resp.Messages) > 0 {
 		l.resyncBlockedPortalOnMessage(ctx, portal)

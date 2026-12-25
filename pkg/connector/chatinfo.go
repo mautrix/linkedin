@@ -119,7 +119,8 @@ func (l *LinkedInClient) conversationToChatInfo(conv linkedingo.Conversation) (c
 	ci.CanBackfill = true
 	if conv.State != "" {
 		pending := conv.State == linkedingo.ConversationStatePending
-		sentMessage := slices.ContainsFunc(conv.Messages.Elements, l.isOwnMessage)
+		sentMessage := slices.ContainsFunc(conv.Messages.Elements, l.isOwnMessage) ||
+			networkid.UserID(conv.Creator.EntityURN.ID()) == l.userID
 		connected, known := l.connectionStatus(conv.ConversationParticipants)
 		ci.ExtraUpdates = func(ctx context.Context, portal *bridgev2.Portal) bool {
 			meta := portal.Metadata.(*PortalMetadata)

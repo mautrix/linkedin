@@ -140,9 +140,10 @@ func (l *LinkedInClient) handleConversations(ctx context.Context, convs []linked
 			}
 		}
 		res := l.main.Bridge.QueueRemoteEvent(l.userLogin, &simplevent.ChatResync{
-			ChatInfo:        &chatInfo,
-			EventMeta:       meta.WithType(bridgev2.RemoteEventChatResync),
-			LatestMessageTS: latestMessageTS,
+			ChatInfo:            &chatInfo,
+			EventMeta:           meta.WithType(bridgev2.RemoteEventChatResync),
+			LatestMessageTS:     latestMessageTS,
+			BundledBackfillData: conv.Messages.Elements,
 			CheckNeedsBackfillFunc: func(_ context.Context, latestMessage *database.Message) (bool, error) {
 				if latestMessage == nil {
 					return !latestMessageTS.IsZero(), nil
