@@ -128,6 +128,8 @@ func (p *PasswordLogin) SubmitUserInput(ctx context.Context, input map[string]st
 					session, err := p.checkpoint.TryAnotherWay(ctx)
 					return p.finishCheckpoint(ctx, session, err)
 				}
+			case "Continue in browser":
+				return p.startBrowser(ctx)
 			}
 			return p.appMethodStep(), nil
 		}
@@ -137,12 +139,7 @@ func (p *PasswordLogin) SubmitUserInput(ctx context.Context, input map[string]st
 	if p.browser != nil {
 		switch input["action"] {
 		case "Continue in browser":
-			p.checkpoint = nil
-			step, err := p.browser.Start(ctx)
-			if step != nil {
-				step.Instructions = msgStepBrowserInstructions.Message()
-			}
-			return step, err
+			return p.startBrowser(ctx)
 		case "Try email and password again":
 			p.browser = nil
 			p.checkpoint = nil
@@ -176,6 +173,7 @@ func (p *PasswordLogin) appMethodStep() *bridgev2.LoginStep {
 	if p.checkpoint.CanTryAnotherWay() {
 		options = append(options, bridgev2.LoginInputOption{Value: "Try another way", Label: msgOptionTryAnotherWay.Message()})
 	}
+	options = append(options, bridgev2.LoginInputOption{Value: "Continue in browser", Label: msgOptionContinueInBrowser.Message()})
 	return &bridgev2.LoginStep{
 		Type:         bridgev2.LoginStepTypeUserInput,
 		StepID:       PasswordLoginAppMethodStepID,
@@ -300,6 +298,16 @@ func (p *PasswordLogin) complete(ctx context.Context, session *linkedingo.Passwo
 		return nil, ErrLoginUnknown.WithLoginErrorKind(mautrix.LoginErrorKindInternal)
 	}
 	return p.main.completeLinkedInLogin(ctx, p.user, session.Cookies, "", "", session.BrowserHeaders)
+}
+
+func (p *PasswordLogin) startBrowser(ctx context.Context) (*bridgev2.LoginStep, error) {
+	p.checkpoint = nil
+	p.browser = &CookieLogin{user: p.user, main: p.main}
+	step, err := p.browser.Start(ctx)
+	if step != nil {
+		step.Instructions = msgStepBrowserInstructions.Message()
+	}
+	return step, err
 }
 
 func (p *PasswordLogin) fallbackStep(instructions l10n.Message) *bridgev2.LoginStep {
