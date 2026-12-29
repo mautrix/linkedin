@@ -103,8 +103,10 @@ func (l *LinkedInClient) FetchMessages(ctx context.Context, fetchParams bridgev2
 	}
 
 	var stopAt time.Time
+	var anchorID networkid.MessageID
 	if fetchParams.AnchorMessage != nil {
 		stopAt = fetchParams.AnchorMessage.Timestamp
+		anchorID = fetchParams.AnchorMessage.ID
 		log = log.With().Time("stop_at", stopAt).Logger()
 	}
 
@@ -112,11 +114,16 @@ func (l *LinkedInClient) FetchMessages(ctx context.Context, fetchParams bridgev2
 	lastRead := l.conversationLastRead[convURN]
 	l.conversationStateLock.Unlock()
 
-	var skippedRecalled bool
+	var skippedRecalled, skippedAnchor bool
 	reactorRetries := missingDataRetries
 	for _, msg := range messages {
 		log := log.With().Stringer("entity_urn", msg.EntityURN).Logger()
 		ctx := log.WithContext(ctx)
+		if anchorID != "" && msg.MessageID() == anchorID {
+			skippedAnchor = true
+			log.Debug().Msg("skipping anchor message")
+			continue
+		}
 		if !stopAt.IsZero() {
 			if fetchParams.Forward {
 				if !msg.DeliveredAt.Time.After(stopAt) {
@@ -184,7 +191,9 @@ func (l *LinkedInClient) FetchMessages(ctx context.Context, fetchParams bridgev2
 		portal.UpdateInfo(ctx, &bridgev2.ChatInfo{ExtraUpdates: markSentMessage}, l.userLogin, nil, time.Time{})
 	}
 
-	resp.HasMore = len(resp.Messages) > 0 || (skippedRecalled && resp.Cursor != "" && resp.Cursor != fetchParams.Cursor)
+	resp.HasMore = len(resp.Messages) > 0 ||
+		((skippedRecalled || (!fetchParams.Forward && skippedAnchor && len(messages) >= fetchParams.Count)) &&
+			resp.Cursor != "" && resp.Cursor != fetchParams.Cursor)
 	if !resp.MarkRead && !lastRead.Time.IsZero() {
 		resp.ReadUpTo = lastRead.Time
 	}
