@@ -182,7 +182,21 @@ func (l *LinkedInClient) onRealtimeMessage(ctx context.Context, msg linkedingo.M
 	}
 	switch msg.MessageBodyRenderFormat {
 	case linkedingo.MessageBodyRenderFormatDefault:
-		evt.EventMeta = meta.WithType(bridgev2.RemoteEventMessage)
+		if l.isOwnMessage(msg) && !msg.DeliveredAt.IsZero() {
+			evt.EventMeta = meta.WithType(bridgev2.RemoteEventMessageUpsert)
+			evt.HandleExistingFunc = func(_ context.Context, _ *bridgev2.Portal, _ bridgev2.MatrixAPI, existing []*database.Message, msg linkedingo.Message) (bridgev2.UpsertResult, error) {
+				var saveParts bool
+				for _, part := range existing {
+					if !part.Timestamp.Equal(msg.DeliveredAt.Time) {
+						part.Timestamp = msg.DeliveredAt.Time
+						saveParts = true
+					}
+				}
+				return bridgev2.UpsertResult{SaveParts: saveParts}, nil
+			}
+		} else {
+			evt.EventMeta = meta.WithType(bridgev2.RemoteEventMessage)
+		}
 	case linkedingo.MessageBodyRenderFormatEdited:
 		editEvt := evt
 		editEvt.EventMeta = meta.WithType(bridgev2.RemoteEventEdit)
