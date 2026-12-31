@@ -48,8 +48,9 @@ type authedRequest struct {
 	rawQuery    string
 	body        io.Reader
 
-	skipSessionCheck bool
-	retryThrottled   bool
+	skipSessionCheck       bool
+	allowTokenInvalidation bool
+	retryThrottled         bool
 
 	client *Client
 }
@@ -110,18 +111,27 @@ func (re *ResponseError) readBody(body io.Reader) {
 	}
 }
 
-func (c *Client) checkHTTPRedirect(req *http.Request, via []*http.Request) error {
-	if req.Response == nil {
-		return nil
-	}
-	respCookies := req.Response.Cookies()
-	for _, cookie := range respCookies {
-		if cookie.Name == "li_at" && (cookie.Expires.Unix() == 0 || cookie.Value == "delete me") {
-			return fmt.Errorf("%w: %s cookie was deleted", ErrTokenInvalidated, cookie.Name)
+func responseDeletesLiAt(resp *http.Response) bool {
+	deleted := false
+	for _, cookie := range resp.Cookies() {
+		if cookie.Name != LinkedInCookieLiAt {
+			continue
+		}
+		if cookie.Expires.Unix() == 0 || cookie.MaxAge < 0 || cookie.Value == "delete me" {
+			deleted = true
+		} else if cookie.Value != "" {
+			deleted = false
 		}
 	}
-	// Don't allow redirects
-	return http.ErrUseLastResponse
+	return deleted
+}
+
+func responseError(resp *http.Response) *ResponseError {
+	respErr := &ResponseError{StatusCode: resp.StatusCode}
+	if resp.StatusCode >= 400 && resp.StatusCode < 500 {
+		respErr.readBody(resp.Body)
+	}
+	return respErr
 }
 
 func (c *Client) newAuthedRequest(method, urlStr string) *authedRequest {
@@ -208,6 +218,14 @@ func (a *authedRequest) WithoutSessionCheck() *authedRequest {
 		return nil
 	}
 	a.skipSessionCheck = true
+	return a
+}
+
+func (a *authedRequest) WithoutTokenInvalidationCheck() *authedRequest {
+	if a == nil {
+		return nil
+	}
+	a.allowTokenInvalidation = true
 	return a
 }
 
@@ -389,11 +407,12 @@ func (a *authedRequest) doRawRetry(ctx context.Context) (*http.Response, error) 
 		if errors.As(err, &urlErr) {
 			urlErr.URL = redactURL(urlErr.URL)
 		}
-		err = fmt.Errorf("failed to send request: %w", err)
-		if errors.Is(err, ErrTokenInvalidated) {
-			a.client.onAuthRejected(ctx, err)
-		}
-		return nil, err
+		return nil, fmt.Errorf("failed to send request: %w", err)
+	}
+	if !a.allowTokenInvalidation && resp.StatusCode >= 300 && resp.StatusCode < 400 && responseDeletesLiAt(resp) {
+		err = fmt.Errorf("%s %s: %w: %s cookie was deleted", a.method, a.url.Path, ErrTokenInvalidated, LinkedInCookieLiAt)
+		a.client.onAuthRejected(ctx, err)
+		return resp, err
 	}
 	// Signed media URLs answer 401 once they expire, so only requests authenticated by the session count.
 	if resp.StatusCode == http.StatusUnauthorized && a.header.Get("csrf-token") != "" && !a.skipSessionCheck {
@@ -421,11 +440,7 @@ func (a *authedRequest) Do(ctx context.Context, out any) (*http.Response, error)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
-		respErr := &ResponseError{StatusCode: resp.StatusCode}
-		if resp.StatusCode >= 400 && resp.StatusCode < 500 {
-			respErr.readBody(resp.Body)
-		}
-		return resp, respErr
+		return resp, responseError(resp)
 	}
 
 	if out == nil {
