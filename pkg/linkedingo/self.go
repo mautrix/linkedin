@@ -56,8 +56,20 @@ func (c *Client) GetCurrentUserProfile(ctx context.Context) (*UserProfile, error
 
 func (c *Client) Logout(ctx context.Context) error {
 	c.loggedOut.Store(true)
-	_, err := c.newAuthedRequest(http.MethodGet, linkedInLogoutURL).
+	ctx = context.WithValue(ctx, allowTokenInvalidationContextKey{}, true)
+	resp, err := c.newAuthedRequest(http.MethodGet, linkedInLogoutURL).
 		WithQueryParam("csrfToken", c.getCSRFToken()).
-		Do(ctx, nil)
-	return err
+		DoRaw(ctx)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode >= 400 {
+		respErr := &ResponseError{StatusCode: resp.StatusCode}
+		if resp.StatusCode < 500 {
+			respErr.readBody(resp.Body)
+		}
+		return respErr
+	}
+	return nil
 }

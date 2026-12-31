@@ -110,14 +110,17 @@ func (re *ResponseError) readBody(body io.Reader) {
 	}
 }
 
+type allowTokenInvalidationContextKey struct{}
+
 func (c *Client) checkHTTPRedirect(req *http.Request, via []*http.Request) error {
 	if req.Response == nil {
 		return nil
 	}
-	respCookies := req.Response.Cookies()
-	for _, cookie := range respCookies {
-		if cookie.Name == "li_at" && (cookie.Expires.Unix() == 0 || cookie.Value == "delete me") {
-			return fmt.Errorf("%w: %s cookie was deleted", ErrTokenInvalidated, cookie.Name)
+	if req.Context().Value(allowTokenInvalidationContextKey{}) == nil {
+		for _, cookie := range req.Response.Cookies() {
+			if cookie.Name == "li_at" && (cookie.Expires.Unix() == 0 || cookie.Value == "delete me") {
+				return fmt.Errorf("%w: %s cookie was deleted", ErrTokenInvalidated, cookie.Name)
+			}
 		}
 	}
 	// Don't allow redirects
