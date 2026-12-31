@@ -115,8 +115,10 @@ func NewClient(ctx context.Context, userEntityURN URN, jar *StringCookieJar, pag
 		Transport: &http.Transport{
 			Proxy: http.ProxyFromEnvironment,
 		},
-		Jar:           reportingCookieJar{jar, handlers.onCookiesChanged},
-		CheckRedirect: cli.checkHTTPRedirect,
+		Jar: reportingCookieJar{jar, handlers.onCookiesChanged},
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
 	}
 	return cli
 }

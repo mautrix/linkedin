@@ -31,7 +31,10 @@ const (
 	linkedInVoyagerNotificationsDashPushRegistration = "https://www.linkedin.com/voyager/api/voyagerNotificationsDashPushRegistration"
 )
 
-const LinkedInCookieJSESSIONID = "JSESSIONID"
+const (
+	LinkedInCookieJSESSIONID = "JSESSIONID"
+	LinkedInCookieLiAt       = "li_at"
+)
 
 const (
 	contentTypeJSON                   = "application/json"
