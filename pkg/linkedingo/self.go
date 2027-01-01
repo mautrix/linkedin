@@ -19,6 +19,9 @@ package linkedingo
 import (
 	"context"
 	"net/http"
+
+	"github.com/rs/zerolog"
+	"go.mau.fi/util/shape"
 )
 
 type Picture struct {
@@ -46,9 +49,14 @@ type UserProfile struct {
 
 func (c *Client) GetCurrentUserProfile(ctx context.Context) (*UserProfile, error) {
 	var profile UserProfile
-	_, err := c.newAuthedRequest(http.MethodGet, linkedInVoyagerCommonMeURL).WithCSRF().Do(ctx, &profile)
+	raw, _, err := c.newAuthedRequest(http.MethodGet, linkedInVoyagerCommonMeURL).WithCSRF().doJSON(ctx, &profile)
 	if err != nil {
 		return nil, err
+	}
+	if profile.MiniProfile.EntityURN.IsEmpty() {
+		zerolog.Ctx(ctx).Warn().
+			Strs("response_shape", shape.JSON(raw, 4)).
+			Msg("Current user profile response is missing entityUrn")
 	}
 
 	return &profile, nil

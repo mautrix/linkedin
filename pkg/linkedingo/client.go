@@ -28,6 +28,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/random"
+	"go.mau.fi/util/shape"
 )
 
 const BrowserName = "Chrome"
@@ -84,11 +85,15 @@ func NewClient(ctx context.Context, userEntityURN URN, jar *StringCookieJar, pag
 
 	trackingData := map[string]any{}
 	if err := json.Unmarshal([]byte(xLiTrack), &trackingData); err != nil {
-		log.Warn().Err(err).Msg("failed to parse x-li-track")
+		log.Warn().Err(err).
+			Strs("x_li_track_shape", shape.JSON([]byte(xLiTrack), 2)).
+			Msg("failed to parse x-li-track")
 	}
 	serviceVersion, _ := trackingData["mpVersion"].(string)
 	if serviceVersion == "" {
-		log.Warn().Msg("mpVersion is empty, using default")
+		log.Warn().
+			Strs("x_li_track_keys", shape.Keys(trackingData)).
+			Msg("mpVersion is empty, using default")
 		serviceVersion = ServiceVersion
 	}
 

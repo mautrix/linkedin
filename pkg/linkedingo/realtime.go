@@ -33,6 +33,7 @@ import (
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/exerrors"
 	"go.mau.fi/util/jsontime"
+	"go.mau.fi/util/shape"
 )
 
 const (
@@ -82,6 +83,7 @@ type DecoratedEvent struct {
 	LeftServerAt jsontime.UnixMilli    `json:"leftServerAt,omitempty"`
 	ID           string                `json:"id,omitempty"`
 	Payload      DecoratedEventPayload `json:"payload,omitempty"`
+	Raw          json.RawMessage       `json:"-"`
 }
 
 type DecoratedEventPayload struct {
@@ -267,16 +269,20 @@ func (c *Client) readRealtimeStream(ctx context.Context) (time.Duration, error) 
 			continue
 		}
 
+		raw := line[6:]
 		var realtimeEvent RealtimeEvent
-		if err = json.Unmarshal(line[6:], &realtimeEvent); err != nil {
+		if err = json.Unmarshal(raw, &realtimeEvent); err != nil {
+			log.Warn().Err(err).
+				Strs("payload_shape", shape.JSON(raw, 6)).
+				Msg("Failed to unmarshal realtime event")
 			return time.Since(connectedAt), fmt.Errorf("failed to unmarshal realtime event: %w", err)
 		}
 
-		c.dispatchRealtimeEvent(ctx, realtimeEvent)
+		c.dispatchRealtimeEvent(ctx, realtimeEvent, raw)
 	}
 }
 
-func (c *Client) dispatchRealtimeEvent(ctx context.Context, realtimeEvent RealtimeEvent) {
+func (c *Client) dispatchRealtimeEvent(ctx context.Context, realtimeEvent RealtimeEvent, raw []byte) {
 	defer func() {
 		if err := recover(); err != nil {
 			zerolog.Ctx(ctx).
@@ -297,11 +303,16 @@ func (c *Client) dispatchRealtimeEvent(ctx context.Context, realtimeEvent Realti
 		realtimeEvent.ClientConnection.SessID = c.realtimeSessionID
 		c.handlers.onClientConnection(ctx, realtimeEvent.ClientConnection)
 	case realtimeEvent.DecoratedEvent != nil:
+		realtimeEvent.DecoratedEvent.Raw = raw
 		log.Debug().
 			Stringer("topic", realtimeEvent.DecoratedEvent.Topic).
 			Str("payload_type", realtimeEvent.DecoratedEvent.Payload.Data.Type).
 			Msg("Received decorated event")
 		c.handlers.onDecoratedEvent(ctx, realtimeEvent.DecoratedEvent)
+	default:
+		log.Warn().
+			Strs("payload_shape", shape.JSON(raw, 6)).
+			Msg("Received unknown realtime event")
 	}
 }
 

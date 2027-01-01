@@ -10,6 +10,8 @@ import (
 	"slices"
 
 	"github.com/google/uuid"
+	"github.com/rs/zerolog"
+	"go.mau.fi/util/shape"
 )
 
 var blockedMemberIdentifierPattern = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
@@ -23,15 +25,18 @@ func (c *Client) GetBlockedUsers(ctx context.Context) (users []URN, complete boo
 			Total int `json:"total"`
 		} `json:"paging"`
 	}
-	_, err = c.newAuthedRequest(http.MethodGet, "https://www.linkedin.com/mysettings-api/settingsApiMemberBlocking/").
+	raw, _, err := c.newAuthedRequest(http.MethodGet, "https://www.linkedin.com/mysettings-api/settingsApiMemberBlocking/").
 		WithQueryParam("q", "currentMember").
 		WithHeader("Accept", "application/json").
 		WithHeader("X-Restli-Protocol-Version", "2.0.0").
 		WithCSRF().
-		Do(ctx, &response)
+		doJSON(ctx, &response)
 	if err != nil {
 		return nil, false, err
 	} else if response.Elements == nil {
+		zerolog.Ctx(ctx).Warn().
+			Strs("response_shape", shape.JSON(raw, 4)).
+			Msg("Block list response is missing elements")
 		return nil, false, fmt.Errorf("block list response is missing elements")
 	}
 	users = make([]URN, 0, len(response.Elements))
@@ -53,16 +58,20 @@ func (c *Client) resolveBlockMemberID(ctx context.Context, profile URN) (string,
 			ObjectURN URN `json:"objectUrn"`
 		} `json:"elements"`
 	}
-	_, err := c.newAuthedRequest(http.MethodGet, "https://www.linkedin.com/voyager/api/identity/dash/profiles").
+	raw, _, err := c.newAuthedRequest(http.MethodGet, "https://www.linkedin.com/voyager/api/identity/dash/profiles").
 		WithQueryParam("q", "memberIdentity").
 		WithQueryParam("memberIdentity", profile.ID()).
 		WithQueryParam("decorationId", "com.linkedin.voyager.dash.deco.identity.profile.FullProfileWithEntities-35").
 		WithHeader("Accept", "application/json").
 		WithHeader("X-Restli-Protocol-Version", "2.0.0").
-		WithCSRF().Do(ctx, &response)
+		WithCSRF().doJSON(ctx, &response)
 	if err != nil {
 		return "", err
 	} else if len(response.Elements) != 1 || response.Elements[0].EntityURN != profile.AsFsdProfile() {
+		zerolog.Ctx(ctx).Warn().
+			Int("element_count", len(response.Elements)).
+			Strs("response_shape", shape.JSON(raw, 4)).
+			Msg("Profile response does not match the requested member")
 		return "", fmt.Errorf("profile response does not match the requested member")
 	}
 	member := response.Elements[0].ObjectURN

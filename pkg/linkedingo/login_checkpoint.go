@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"go.mau.fi/util/shape"
 	"golang.org/x/net/html"
 )
 
@@ -266,7 +267,13 @@ func (c *PasswordCheckpoint) WaitForApp(ctx context.Context) (*PasswordLoginSess
 		var poll struct {
 			State string `json:"pollingResponseChallengeStateV2"`
 		}
-		if resp.StatusCode != http.StatusOK || json.Unmarshal(data, &poll) != nil {
+		if resp.StatusCode != http.StatusOK {
+			return nil, &PasswordLoginError{Kind: PasswordLoginBadResponse, Stage: "app_poll", Status: resp.StatusCode}
+		}
+		if err = json.Unmarshal(data, &poll); err != nil {
+			zerolog.Ctx(ctx).Warn().Err(err).
+				Strs("response_shape", shape.JSON(data, 4)).
+				Msg("Failed to decode LinkedIn app poll response")
 			return nil, &PasswordLoginError{Kind: PasswordLoginBadResponse, Stage: "app_poll", Status: resp.StatusCode}
 		}
 		switch poll.State {
@@ -275,6 +282,12 @@ func (c *PasswordCheckpoint) WaitForApp(ctx context.Context) (*PasswordLoginSess
 		case "CREATED", "SHOWN":
 			// The request is still waiting for the user's approval.
 		default:
+			evt := zerolog.Ctx(ctx).Warn().
+				Strs("response_shape", shape.JSON(data, 4))
+			if errorTokenRegex.MatchString(poll.State) {
+				evt.Str("state", poll.State)
+			}
+			evt.Msg("Unknown LinkedIn app poll state")
 			return nil, &PasswordLoginError{Kind: PasswordLoginChallenge, Stage: "app_poll", Status: resp.StatusCode}
 		}
 		timer := time.NewTimer(min(form.pollInterval, form.expiresAt.Sub(now)))

@@ -26,9 +26,10 @@ import (
 	"strconv"
 	"strings"
 
-	"maunium.net/go/mautrix/event"
-
+	"github.com/rs/zerolog"
 	"go.mau.fi/util/jsontime"
+	"go.mau.fi/util/shape"
+	"maunium.net/go/mautrix/event"
 )
 
 // VectorArtifact represents a com.linkedin.common.VectorArtifact object.
@@ -210,7 +211,7 @@ type MediaUploadMetadata struct {
 
 func (c *Client) UploadMedia(ctx context.Context, mediaUploadType MediaUploadType, filename, contentType string, size int, r io.Reader) (URN, error) {
 	var uploadMetadata UploadMediaMetadataResponse
-	_, err := c.newAuthedRequest(http.MethodPost, linkedInVoyagerMediaUploadMetadataURL).
+	raw, _, err := c.newAuthedRequest(http.MethodPost, linkedInVoyagerMediaUploadMetadataURL).
 		WithQueryParam("action", "upload").
 		WithCSRF().
 		WithXLIHeaders().
@@ -221,9 +222,15 @@ func (c *Client) UploadMedia(ctx context.Context, mediaUploadType MediaUploadTyp
 			FileSize:        size,
 			Filename:        filename,
 		}).
-		Do(ctx, &uploadMetadata)
+		doJSON(ctx, &uploadMetadata)
 	if err != nil {
 		return URN{}, err
+	}
+	if uploadMetadata.Data.Value.SingleUploadURL == "" || uploadMetadata.Data.Value.URN.IsEmpty() {
+		zerolog.Ctx(ctx).Warn().
+			Strs("response_shape", shape.JSON(raw, 4)).
+			Msg("Media upload metadata response is missing upload URL or URN")
+		return URN{}, fmt.Errorf("media upload metadata response is missing upload URL or URN")
 	}
 
 	_, err = c.newAuthedRequest(http.MethodPut, uploadMetadata.Data.Value.SingleUploadURL).

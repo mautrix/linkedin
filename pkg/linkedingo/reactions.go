@@ -67,16 +67,18 @@ func (c *Client) doReactAction(ctx context.Context, messageURN URN, emoji, actio
 }
 
 func (c *Client) GetReactors(ctx context.Context, messageURN URN, emoji string) (*CollectionResponse[any, MessagingParticipant], error) {
+	const queryID = "messengerMessagingParticipants.6bedbcf9406fa19045dc627ffc51f286"
 	var response GraphQlResponse
-	_, err := c.newAuthedRequest(http.MethodGet, linkedInVoyagerMessagingGraphQLURL).
-		WithGraphQLQuery("messengerMessagingParticipants.6bedbcf9406fa19045dc627ffc51f286", map[string]string{
+	raw, _, err := c.newAuthedRequest(http.MethodGet, linkedInVoyagerMessagingGraphQLURL).
+		WithGraphQLQuery(queryID, map[string]string{
 			"messageUrn": url.QueryEscape(messageURN.String()),
 			"emoji":      url.QueryEscape(emoji),
 		}).
-		Do(ctx, &response)
+		doJSON(ctx, &response)
 	if err != nil {
 		return nil, err
 	} else if response.Data.MessengerMessagingParticipantsByMessageAndEmoji == nil {
+		logMissingGraphQLData(ctx, queryID, raw)
 		return nil, ErrMissingGraphQLData
 	}
 	return response.Data.MessengerMessagingParticipantsByMessageAndEmoji, nil

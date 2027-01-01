@@ -224,16 +224,19 @@ func (c *Client) GetConversationsPage(ctx context.Context, nextCursor string) (*
 		Bool("has_cursor", nextCursor != "").
 		Msg("Getting conversations page")
 	var response GraphQlResponse
-	_, err := c.newAuthedRequest(http.MethodGet, linkedInVoyagerMessagingGraphQLURL).
+	raw, _, err := c.newAuthedRequest(http.MethodGet, linkedInVoyagerMessagingGraphQLURL).
 		WithGraphQLQuery(graphQLQueryIDMessengerConversationsWithCursor, map[string]string{
 			"mailboxUrn": url.QueryEscape(c.userEntityURN.WithPrefix("urn", "li", "fsd_profile").String()),
 			"nextCursor": url.QueryEscape(nextCursor),
 			"count":      "20",
 			"query":      "(predicateUnions:List((conversationCategoryPredicate:(category:PRIMARY_INBOX))))",
 		}).
-		Do(ctx, &response)
+		doJSON(ctx, &response)
 	if err != nil {
 		return nil, err
+	}
+	if response.Data.MessengerConversationsByCategoryQuery == nil {
+		logMissingGraphQLData(ctx, graphQLQueryIDMessengerConversationsWithCursor, raw)
 	}
 	return response.Data.MessengerConversationsByCategoryQuery, nil
 }
@@ -245,22 +248,25 @@ func (c *Client) GetConversationsBySyncToken(ctx context.Context) (*CollectionRe
 	zerolog.Ctx(ctx).Info().Msg("Getting conversations")
 	req := c.newAuthedRequest(http.MethodGet, linkedInVoyagerMessagingGraphQLURL)
 	mailboxUrn := url.QueryEscape(c.userEntityURN.WithPrefix("urn", "li", "fsd_profile").String())
+	queryID := graphQLQueryIDMessengerConversations
 	if c.conversationsSyncToken != "" {
-		req.WithGraphQLQuery(graphQLQueryIDMessengerConversationsWithSyncToken, map[string]string{
+		queryID = graphQLQueryIDMessengerConversationsWithSyncToken
+		req.WithGraphQLQuery(queryID, map[string]string{
 			"mailboxUrn": mailboxUrn,
 			"syncToken":  c.conversationsSyncToken,
 		})
 	} else {
-		req.WithGraphQLQuery(graphQLQueryIDMessengerConversations, map[string]string{
+		req.WithGraphQLQuery(queryID, map[string]string{
 			"mailboxUrn": mailboxUrn,
 		})
 
 	}
 	var response GraphQlResponse
-	_, err := req.Do(ctx, &response)
+	raw, _, err := req.doJSON(ctx, &response)
 	if err != nil {
 		return nil, err
 	} else if response.Data.MessengerConversationsBySyncToken == nil {
+		logMissingGraphQLData(ctx, queryID, raw)
 		return nil, ErrMissingGraphQLData
 	}
 
@@ -275,15 +281,16 @@ func (c *Client) GetConversationsByRecipient(ctx context.Context, recipient URN)
 		return nil, ErrClientIsNil
 	}
 	var response GraphQlResponse
-	_, err := c.newAuthedRequest(http.MethodGet, linkedInVoyagerMessagingGraphQLURL).
+	raw, _, err := c.newAuthedRequest(http.MethodGet, linkedInVoyagerMessagingGraphQLURL).
 		WithGraphQLQuery(graphQLQueryIDMessengerConversationsByRecipients, map[string]string{
 			"mailboxUrn": url.QueryEscape(c.userEntityURN.AsFsdProfile().String()),
 			"recipients": "List(" + url.QueryEscape(recipient.String()) + ")",
 		}).
-		Do(ctx, &response)
+		doJSON(ctx, &response)
 	if err != nil {
 		return nil, err
 	} else if response.Data.MessengerConversationsByRecipients == nil {
+		logMissingGraphQLData(ctx, graphQLQueryIDMessengerConversationsByRecipients, raw)
 		return nil, ErrMissingGraphQLData
 	}
 	return response.Data.MessengerConversationsByRecipients.Elements, nil
