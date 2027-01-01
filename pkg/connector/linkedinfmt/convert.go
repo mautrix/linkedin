@@ -77,6 +77,8 @@ func Parse(ctx context.Context, message string, attributes []linkedingo.Attribut
 				Int("start", a.Start).
 				Int("length", a.Length).
 				Int("text_length", maxLength).
+				Str("attribute_kind", attributeKindName(a.AttributeKind)).
+				Bool("at_newline", a.Start >= 0 && a.Start < maxLength && charArr[a.Start] == '\n').
 				Msg("Skipping attribute outside of text")
 			continue
 		}
@@ -128,4 +130,33 @@ func Parse(ctx context.Context, message string, attributes []linkedingo.Attribut
 	content.FormattedBody = lrt.Format(charArr, formatContext{})
 	content.Format = event.FormatHTML
 	return content, nil
+}
+
+func attributeKindName(kind linkedingo.AttributeKind) string {
+	switch {
+	case kind.Bold != nil:
+		return "bold"
+	case kind.Entity != nil:
+		return "entity"
+	case kind.Hyperlink != nil:
+		return "hyperlink"
+	case kind.Italic != nil:
+		return "italic"
+	case kind.LineBreak != nil:
+		return "lineBreak"
+	case kind.List != nil:
+		return "list"
+	case kind.ListItem != nil:
+		return "listItem"
+	case kind.Paragraph != nil:
+		return "paragraph"
+	case kind.Subscript != nil:
+		return "subscript"
+	case kind.Superscript != nil:
+		return "superscript"
+	case kind.Underline != nil:
+		return "underline"
+	default:
+		return "unknown"
+	}
 }
