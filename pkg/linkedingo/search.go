@@ -2,13 +2,13 @@ package linkedingo
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 
 	"github.com/rs/zerolog"
+	"go.mau.fi/util/shape"
 )
 
 const searchProfileType = "com.linkedin.voyager.dash.identity.profile.Profile"
@@ -48,8 +48,8 @@ func (p *searchProfilePicture) vectorImage() *VectorImage {
 func (c *Client) Search(ctx context.Context, keywords string) ([]SearchResult, error) {
 	log := zerolog.Ctx(ctx).With().Str("action", "linkedin_search").Str("keywords", keywords).Logger()
 
-	var raw json.RawMessage
-	_, err := c.newAuthedRequest(http.MethodGet, linkedInVoyagerGraphQLURL).
+	var response searchResponse
+	raw, _, err := c.newAuthedRequest(http.MethodGet, linkedInVoyagerGraphQLURL).
 		WithCSRF().
 		WithXLIHeaders().
 		WithRawQuery(fmt.Sprintf(
@@ -57,14 +57,9 @@ func (c *Client) Search(ctx context.Context, keywords string) ([]SearchResult, e
 			strings.ReplaceAll(url.QueryEscape(keywords), "+", "%20"), graphQLQueryIDVoyagerMessagingTypeahead,
 		)).
 		WithHeader("accept", contentTypeJSONLinkedInNormalized).
-		Do(ctx, &raw)
+		doJSON(ctx, &response)
 	if err != nil {
 		return nil, err
-	}
-
-	var response searchResponse
-	if err := json.Unmarshal(raw, &response); err != nil {
-		return nil, fmt.Errorf("failed to parse search response: %w", err)
 	}
 
 	results := []SearchResult{}
@@ -88,7 +83,9 @@ func (c *Client) Search(ctx context.Context, keywords string) ([]SearchResult, e
 		Interface("skipped_types", skippedTypes).
 		Msg("Parsed LinkedIn search results")
 	if len(results) == 0 {
-		log.Debug().RawJSON("response", raw).Msg("LinkedIn search returned no usable results")
+		log.Debug().
+			Strs("response_shape", shape.JSON(raw, 4)).
+			Msg("LinkedIn search returned no usable results")
 	}
 
 	return results, nil

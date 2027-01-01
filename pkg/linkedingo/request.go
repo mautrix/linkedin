@@ -32,6 +32,7 @@ import (
 
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/exerrors"
+	"go.mau.fi/util/shape"
 )
 
 func (c *Client) getCSRFToken() string {
@@ -93,10 +94,14 @@ type errorResponseBody struct {
 	Data             *errorResponseBody `json:"data"`
 }
 
-func (re *ResponseError) readBody(body io.Reader) {
+func (re *ResponseError) readBody(body io.Reader) []byte {
+	raw, err := io.ReadAll(io.LimitReader(body, 64*1024))
+	if err != nil || len(raw) == 0 {
+		return nil
+	}
 	var parsed errorResponseBody
-	if json.NewDecoder(io.LimitReader(body, 64*1024)).Decode(&parsed) != nil {
-		return
+	if json.NewDecoder(bytes.NewReader(raw)).Decode(&parsed) != nil {
+		return raw
 	}
 	if parsed.Data != nil && parsed.Code == "" && parsed.ServiceErrorCode == 0 && parsed.ExceptionClass == "" {
 		parsed = *parsed.Data
@@ -108,6 +113,7 @@ func (re *ResponseError) readBody(body io.Reader) {
 	if errorTokenRegex.MatchString(parsed.ExceptionClass) {
 		re.ExceptionClass = parsed.ExceptionClass
 	}
+	return raw
 }
 
 func (c *Client) checkHTTPRedirect(req *http.Request, via []*http.Request) error {
@@ -284,7 +290,7 @@ func (a *authedRequest) DoRaw(ctx context.Context) (*http.Response, error) {
 		return nil, ErrClientIsNil
 	}
 	if a.parseErr != nil {
-		return nil, a.parseErr
+		return nil, withoutURL(a.parseErr)
 	}
 	if a.rawQuery != "" {
 		a.url.RawQuery = a.rawQuery
@@ -415,28 +421,65 @@ func redactURL(rawURL string) string {
 }
 
 func (a *authedRequest) Do(ctx context.Context, out any) (*http.Response, error) {
+	_, resp, err := a.doJSON(ctx, out)
+	return resp, err
+}
+
+func (a *authedRequest) doJSON(ctx context.Context, out any) ([]byte, *http.Response, error) {
 	resp, err := a.DoRaw(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 300 {
 		respErr := &ResponseError{StatusCode: resp.StatusCode}
 		if resp.StatusCode >= 400 && resp.StatusCode < 500 {
-			respErr.readBody(resp.Body)
+			raw := respErr.readBody(resp.Body)
+			if len(bytes.TrimSpace(raw)) > 0 && respErr.Code == "" && respErr.ServiceErrorCode == 0 && respErr.ExceptionClass == "" {
+				evt := zerolog.Ctx(ctx).Debug().
+					Str("method", a.method).
+					Str("url_shape", shape.URL(a.url.String())).
+					Int("status", resp.StatusCode).
+					Int("response_bytes", len(raw)).
+					Strs("response_shape", shape.JSON(raw, 4))
+				if queryID := a.url.Query().Get("queryId"); queryID != "" {
+					evt.Str("query_id", queryID)
+				}
+				evt.Msg("Unmapped LinkedIn error response")
+			}
 		}
-		return resp, respErr
+		return nil, resp, respErr
 	}
 
 	if out == nil {
-		return resp, nil
+		return nil, resp, nil
 	}
 
-	err = json.NewDecoder(resp.Body).Decode(out)
+	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return resp, fmt.Errorf("failed to decode response body: %w", err)
+		return nil, resp, fmt.Errorf("failed to read response body: %w", err)
 	}
-	return resp, nil
+	if err = json.Unmarshal(raw, out); err != nil {
+		evt := zerolog.Ctx(ctx).Warn().Err(err).
+			Str("method", a.method).
+			Str("url_shape", shape.URL(a.url.String())).
+			Int("status", resp.StatusCode).
+			Int("response_bytes", len(raw)).
+			Strs("response_shape", shape.JSON(raw, 8))
+		if queryID := a.url.Query().Get("queryId"); queryID != "" {
+			evt.Str("query_id", queryID)
+		}
+		evt.Msg("Failed to decode LinkedIn response body")
+		return nil, resp, fmt.Errorf("failed to decode response body: %w", err)
+	}
+	return raw, resp, nil
+}
+
+func logMissingGraphQLData(ctx context.Context, queryID string, raw []byte) {
+	zerolog.Ctx(ctx).Debug().
+		Str("query_id", queryID).
+		Strs("response_shape", shape.JSON(raw, 4)).
+		Msg("GraphQL response is missing expected data")
 }
 
 func queriesToString(queries map[string]string) string {

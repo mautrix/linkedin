@@ -16,6 +16,11 @@
 
 package linkedingo
 
+import (
+	"bytes"
+	"encoding/json"
+)
+
 // AttributedText represents a com.linkedin.pemberly.text.AttributedText
 // object.
 type AttributedText struct {
@@ -31,17 +36,27 @@ type Attribute struct {
 }
 
 type AttributeKind struct {
-	Bold        *Bold        `json:"bold,omitempty"`
-	Entity      *Entity      `json:"entity,omitempty"` // Entity is a user mention.
-	Hyperlink   *Hyperlink   `json:"hyperlink,omitempty"`
-	Italic      *Italic      `json:"italic,omitempty"`
-	LineBreak   *LineBreak   `json:"lineBreak,omitempty"`
-	List        *List        `json:"list,omitempty"`
-	ListItem    *ListItem    `json:"listItem,omitempty"`
-	Paragraph   *Paragraph   `json:"paragraph,omitempty"`
-	Subscript   *Subscript   `json:"subscript,omitempty"`
-	Superscript *Superscript `json:"superscript,omitempty"`
-	Underline   *Underline   `json:"underline,omitempty"`
+	Bold        *Bold           `json:"bold,omitempty"`
+	Entity      *Entity         `json:"entity,omitempty"` // Entity is a user mention.
+	Hyperlink   *Hyperlink      `json:"hyperlink,omitempty"`
+	Italic      *Italic         `json:"italic,omitempty"`
+	LineBreak   *LineBreak      `json:"lineBreak,omitempty"`
+	List        *List           `json:"list,omitempty"`
+	ListItem    *ListItem       `json:"listItem,omitempty"`
+	Paragraph   *Paragraph      `json:"paragraph,omitempty"`
+	Subscript   *Subscript      `json:"subscript,omitempty"`
+	Superscript *Superscript    `json:"superscript,omitempty"`
+	Underline   *Underline      `json:"underline,omitempty"`
+	Raw         json.RawMessage `json:"-"`
+}
+
+func (ak *AttributeKind) UnmarshalJSON(data []byte) error {
+	type attributeKind AttributeKind
+	if err := json.Unmarshal(data, (*attributeKind)(ak)); err != nil {
+		return err
+	}
+	ak.Raw = bytes.Clone(data)
+	return nil
 }
 
 // Bold represents a com.linkedin.pemberly.text.Bold object.

@@ -22,6 +22,7 @@ import (
 	"slices"
 
 	"github.com/rs/zerolog"
+	"go.mau.fi/util/shape"
 	"golang.org/x/exp/maps"
 	"maunium.net/go/mautrix/bridgev2/networkid"
 	"maunium.net/go/mautrix/event"
@@ -119,7 +120,11 @@ func Parse(ctx context.Context, message string, attributes []linkedingo.Attribut
 		case a.AttributeKind.Underline != nil:
 			br.Value = Style{Type: StyleUnderline}
 		default:
-			log.Warn().Any("kind", a.AttributeKind).Msg("Unhandled attribute")
+			log.Warn().
+				Any("kind", a.AttributeKind).
+				Strs("kind_shape", shape.JSON(a.AttributeKind.Raw, 4)).
+				Msg("Unhandled attribute")
+			continue
 		}
 		lrt.Add(br)
 	}

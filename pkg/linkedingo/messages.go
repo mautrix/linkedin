@@ -17,7 +17,9 @@
 package linkedingo
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -26,6 +28,7 @@ import (
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/jsontime"
 	"go.mau.fi/util/random"
+	"go.mau.fi/util/shape"
 	"maunium.net/go/mautrix/bridgev2/networkid"
 )
 
@@ -168,6 +171,16 @@ type RenderContent struct {
 	VectorImage           *VectorImage        `json:"vectorImage,omitempty"`
 	Video                 *VideoPlayMetadata  `json:"video,omitempty"`
 	VideoMeeting          *VideoMeeting       `json:"videoMeeting,omitempty"`
+	Raw                   json.RawMessage     `json:"-"`
+}
+
+func (rc *RenderContent) UnmarshalJSON(data []byte) error {
+	type renderContent RenderContent
+	if err := json.Unmarshal(data, (*renderContent)(rc)); err != nil {
+		return err
+	}
+	rc.Raw = bytes.Clone(data)
+	return nil
 }
 
 type AwayMessage struct {
@@ -227,15 +240,20 @@ func (c *Client) SendMessage(ctx context.Context, conversationURN URN, body Send
 	}
 
 	var messageSentResponse MessageSentResponse
-	_, err := c.newAuthedRequest(http.MethodPost, linkedInVoyagerMessagingDashMessengerMessagesURL).
+	raw, _, err := c.newAuthedRequest(http.MethodPost, linkedInVoyagerMessagingDashMessengerMessagesURL).
 		WithJSONPayload(payload).
 		WithQueryParam("action", "createMessage").
 		WithCSRF().
 		WithContentType(contentTypePlaintextUTF8).
 		WithXLIHeaders().
-		Do(ctx, &messageSentResponse)
+		doJSON(ctx, &messageSentResponse)
 	if err != nil {
 		return nil, err
+	}
+	if messageSentResponse.Data.EntityURN.IsEmpty() {
+		zerolog.Ctx(ctx).Warn().
+			Strs("response_shape", shape.JSON(raw, 4)).
+			Msg("Create message response is missing entityUrn")
 	}
 
 	return &messageSentResponse, nil
@@ -258,15 +276,20 @@ func (c *Client) NewChat(ctx context.Context, title string, participants []URN, 
 	}
 
 	var messageSentResponse MessageSentResponse
-	_, err := c.newAuthedRequest(http.MethodPost, linkedInVoyagerMessagingDashMessengerMessagesURL).
+	raw, _, err := c.newAuthedRequest(http.MethodPost, linkedInVoyagerMessagingDashMessengerMessagesURL).
 		WithJSONPayload(payload).
 		WithQueryParam("action", "createMessage").
 		WithCSRF().
 		WithContentType(contentTypePlaintextUTF8).
 		WithXLIHeaders().
-		Do(ctx, &messageSentResponse)
+		doJSON(ctx, &messageSentResponse)
 	if err != nil {
 		return nil, err
+	}
+	if messageSentResponse.Data.EntityURN.IsEmpty() {
+		zerolog.Ctx(ctx).Warn().
+			Strs("response_shape", shape.JSON(raw, 4)).
+			Msg("Create message response is missing entityUrn")
 	}
 
 	return &messageSentResponse, nil
@@ -344,17 +367,18 @@ func (c *Client) GetMessagesBefore(ctx context.Context, conversationURN URN, bef
 		Time("before", before).
 		Msg("Getting conversations delivered before")
 	var response GraphQlResponse
-	_, err := c.newAuthedRequest(http.MethodGet, linkedInVoyagerMessagingGraphQLURL).
+	raw, _, err := c.newAuthedRequest(http.MethodGet, linkedInVoyagerMessagingGraphQLURL).
 		WithGraphQLQuery(graphQLQueryIDMessengerMessagesByAnchorTimestamp, map[string]string{
 			"deliveredAt":     strconv.Itoa(int(before.UnixMilli())),
 			"conversationUrn": url.QueryEscape(conversationURN.WithPrefix("urn", "li", "msg_conversation").String()),
 			"countBefore":     strconv.Itoa(count),
 			"countAfter":      "0",
 		}).
-		Do(ctx, &response)
+		doJSON(ctx, &response)
 	if err != nil {
 		return nil, err
 	} else if response.Data.MessengerMessagesByAnchorTimestamp == nil {
+		logMissingGraphQLData(ctx, graphQLQueryIDMessengerMessagesByAnchorTimestamp, raw)
 		return nil, ErrMissingGraphQLData
 	}
 
@@ -366,16 +390,17 @@ func (c *Client) GetMessagesWithPrevCursor(ctx context.Context, conversationURN 
 		Str("prev_cursor", prevCursor).
 		Msg("Getting conversations with prev cursor")
 	var response GraphQlResponse
-	_, err := c.newAuthedRequest(http.MethodGet, linkedInVoyagerMessagingGraphQLURL).
+	raw, _, err := c.newAuthedRequest(http.MethodGet, linkedInVoyagerMessagingGraphQLURL).
 		WithGraphQLQuery(graphQLQueryIDMessengerMessagesByPrevCursor, map[string]string{
 			"conversationUrn": url.QueryEscape(conversationURN.WithPrefix("urn", "li", "msg_conversation").String()),
 			"count":           strconv.Itoa(count),
 			"prevCursor":      url.QueryEscape(prevCursor),
 		}).
-		Do(ctx, &response)
+		doJSON(ctx, &response)
 	if err != nil {
 		return nil, err
 	} else if response.Data.MessengerMessagesByConversation == nil {
+		logMissingGraphQLData(ctx, graphQLQueryIDMessengerMessagesByPrevCursor, raw)
 		return nil, ErrMissingGraphQLData
 	}
 	return response.Data.MessengerMessagesByConversation, nil
@@ -386,12 +411,12 @@ func (c *Client) GetFeedDashUpdates(ctx context.Context, updateURN URN) (*Includ
 		Str("updateUrn", updateURN.String()).
 		Msg("Getting feed dash updates")
 	var response GraphQlResponse
-	_, err := c.newAuthedRequest(http.MethodGet, linkedInVoyagerGraphQLURL).
+	raw, _, err := c.newAuthedRequest(http.MethodGet, linkedInVoyagerGraphQLURL).
 		WithGraphQLQuery(graphQLQueryIDVoyagerFeedDashUpdates, map[string]string{
 			"updateUrn": url.QueryEscape(updateURN.String()),
 		}).
 		WithHeader("accept", contentTypeJSONLinkedInNormalized).
-		Do(ctx, &response)
+		doJSON(ctx, &response)
 	if err != nil {
 		return nil, err
 	}
@@ -407,6 +432,12 @@ func (c *Client) GetFeedDashUpdates(ctx context.Context, updateURN URN) (*Includ
 			data.Actor = item.Actor
 			data.Content = item.Content
 		}
+	}
+	if len(response.Included) == 0 {
+		zerolog.Ctx(ctx).Debug().
+			Str("query_id", graphQLQueryIDVoyagerFeedDashUpdates).
+			Strs("response_shape", shape.JSON(raw, 4)).
+			Msg("Feed dash update response had no included items")
 	}
 	return data, nil
 }

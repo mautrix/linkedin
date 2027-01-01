@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/rs/zerolog"
+	"go.mau.fi/util/shape"
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/database"
 	"maunium.net/go/mautrix/bridgev2/networkid"
@@ -66,38 +67,56 @@ func (l *LinkedInClient) onDecoratedEvent(ctx context.Context, decoratedEvent *l
 		l.onRealtimeConversations(ctx, conv)
 	case linkedingo.RealtimeEventTopicConversationDelete:
 		if data.DecoratedConversationDelete == nil {
-			log.Warn().Str("payload_type", data.Type).Msg("Realtime event has no decoration")
+			log.Warn().
+				Str("payload_type", data.Type).
+				Strs("payload_shape", shape.JSON(decoratedEvent.Raw, 6)).
+				Msg("Realtime event has no decoration")
 			return
 		}
 		l.onRealtimeConversationDelete(ctx, data.DecoratedConversationDelete.Result)
 	case linkedingo.RealtimeEventTopicMessages:
 		if data.DecoratedMessage == nil {
-			log.Warn().Str("payload_type", data.Type).Msg("Realtime event has no decoration")
+			log.Warn().
+				Str("payload_type", data.Type).
+				Strs("payload_shape", shape.JSON(decoratedEvent.Raw, 6)).
+				Msg("Realtime event has no decoration")
 			return
 		}
-		l.onRealtimeMessage(ctx, data.DecoratedMessage.Result)
+		l.onRealtimeMessage(ctx, data.DecoratedMessage.Result, decoratedEvent.Raw)
 	case linkedingo.RealtimeEventTopicTypingIndicators:
 		if data.DecoratedTypingIndicator == nil {
-			log.Warn().Str("payload_type", data.Type).Msg("Realtime event has no decoration")
+			log.Warn().
+				Str("payload_type", data.Type).
+				Strs("payload_shape", shape.JSON(decoratedEvent.Raw, 6)).
+				Msg("Realtime event has no decoration")
 			return
 		}
 		l.onRealtimeTypingIndicator(decoratedEvent)
 	case linkedingo.RealtimeEventTopicMessageSeenReceipts:
 		if data.DecoratedSeenReceipt == nil {
-			log.Warn().Str("payload_type", data.Type).Msg("Realtime event has no decoration")
+			log.Warn().
+				Str("payload_type", data.Type).
+				Strs("payload_shape", shape.JSON(decoratedEvent.Raw, 6)).
+				Msg("Realtime event has no decoration")
 			return
 		}
 		l.onRealtimeMessageSeenReceipts(ctx, data.DecoratedSeenReceipt.Result)
 	case linkedingo.RealtimeEventTopicMessageReactionSummaries:
 		if data.DecoratedReactionSummary == nil {
-			log.Warn().Str("payload_type", data.Type).Msg("Realtime event has no decoration")
+			log.Warn().
+				Str("payload_type", data.Type).
+				Strs("payload_shape", shape.JSON(decoratedEvent.Raw, 6)).
+				Msg("Realtime event has no decoration")
 			return
 		}
 		l.onRealtimeReactionSummaries(ctx, data.DecoratedReactionSummary.Result)
 	case linkedingo.RealtimeEventTopicReplySuggestionV2, linkedingo.RealtimeEventTopicSecondaryPreviewBanner, linkedingo.RealtimeEventTopicMemberVerification:
 		log.Debug().Msg("Ignoring event topic")
 	default:
-		log.Warn().Msg("Unsupported event topic")
+		log.Warn().
+			Str("payload_type", data.Type).
+			Strs("payload_shape", shape.JSON(decoratedEvent.Raw, 6)).
+			Msg("Unsupported event topic")
 	}
 }
 
@@ -123,7 +142,7 @@ func (l *LinkedInClient) onRealtimeConversationDelete(ctx context.Context, conv 
 	})
 }
 
-func (l *LinkedInClient) onRealtimeMessage(ctx context.Context, msg linkedingo.Message) {
+func (l *LinkedInClient) onRealtimeMessage(ctx context.Context, msg linkedingo.Message, raw []byte) {
 	log := zerolog.Ctx(ctx)
 	log.Trace().
 		Str("body_text", msg.Body.Text).
@@ -195,7 +214,10 @@ func (l *LinkedInClient) onRealtimeMessage(ctx context.Context, msg linkedingo.M
 		log.Info().Msg("Ignoring system message")
 		return
 	default:
-		log.Warn().Str("message_body_render_format", string(msg.MessageBodyRenderFormat)).Msg("Unknown render format")
+		log.Warn().
+			Str("message_body_render_format", string(msg.MessageBodyRenderFormat)).
+			Strs("payload_shape", shape.JSON(raw, 6)).
+			Msg("Unknown render format")
 	}
 	evt.PreHandleFunc = l.resyncBlockedPortalOnMessage
 	l.main.Bridge.QueueRemoteEvent(l.userLogin, &evt)

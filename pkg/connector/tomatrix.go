@@ -28,6 +28,7 @@ import (
 
 	"github.com/rs/zerolog"
 	"go.mau.fi/util/jsontime"
+	"go.mau.fi/util/shape"
 	"maunium.net/go/mautrix/bridgev2"
 	"maunium.net/go/mautrix/bridgev2/database"
 	"maunium.net/go/mautrix/bridgev2/networkid"
@@ -124,7 +125,7 @@ func (l *LinkedInClient) convertToMatrix(ctx context.Context, portal *bridgev2.P
 				zerolog.Ctx(ctx).Debug().Err(err).Msg("failed to parse ForwardedMessage body")
 			}
 		case rc.HostURNData != nil:
-			part, err = l.convertHostURNToMatrix(ctx, portal, intent, rc.HostURNData, textPart)
+			part, err = l.convertHostURNToMatrix(ctx, portal, intent, rc.HostURNData, rc.Raw, textPart)
 		case rc.RepliedMessageContent != nil:
 			cm.ReplyTo = &networkid.MessageOptionalPartID{
 				MessageID: rc.RepliedMessageContent.OriginalMessage.MessageID(),
@@ -134,10 +135,14 @@ func (l *LinkedInClient) convertToMatrix(ctx context.Context, portal *bridgev2.P
 		case rc.VectorImage != nil:
 			part, err = l.convertVectorImageToMatrix(ctx, portal, intent, rc.VectorImage)
 		case rc.Video != nil:
-			part, err = l.convertVideoToMatrix(ctx, portal, intent, rc.Video)
+			part, err = l.convertVideoToMatrix(ctx, portal, intent, rc.Video, rc.Raw)
 		case rc.VideoMeeting != nil:
 			convertVideoMeetingToMatrix(&cm, &textPart, msg, rc.VideoMeeting)
 		default:
+			zerolog.Ctx(ctx).Warn().
+				Int("render_content_index", i).
+				Strs("render_content_shape", shape.JSON(rc.Raw, 4)).
+				Msg("Unhandled renderContent")
 		}
 		if err != nil {
 			return nil, err
@@ -403,9 +408,12 @@ func (l *LinkedInClient) convertFileToMatrix(ctx context.Context, portal *bridge
 	}, err
 }
 
-func (l *LinkedInClient) convertHostURNToMatrix(ctx context.Context, portal *bridgev2.Portal, intent bridgev2.MatrixAPI, hostURNData *linkedingo.HostURNData, textPart *bridgev2.ConvertedMessagePart) (cmp *bridgev2.ConvertedMessagePart, err error) {
+func (l *LinkedInClient) convertHostURNToMatrix(ctx context.Context, portal *bridgev2.Portal, intent bridgev2.MatrixAPI, hostURNData *linkedingo.HostURNData, raw json.RawMessage, textPart *bridgev2.ConvertedMessagePart) (cmp *bridgev2.ConvertedMessagePart, err error) {
 	if hostURNData.Type != "FEED_UPDATE" || hostURNData.HostURN.IsEmpty() {
-		zerolog.Ctx(ctx).Debug().Any("hostUrnData", hostURNData).Msg("Unhandled hostUrnData")
+		zerolog.Ctx(ctx).Debug().
+			Any("hostUrnData", hostURNData).
+			Strs("render_content_shape", shape.JSON(raw, 4)).
+			Msg("Unhandled hostUrnData")
 		return nil, nil
 	}
 	data, err := l.client.GetFeedDashUpdates(ctx, hostURNData.HostURN)
@@ -434,7 +442,11 @@ func (l *LinkedInClient) convertHostURNToMatrix(ctx context.Context, portal *bri
 		text, ok := data.Commentary.Text.(string)
 		if !ok {
 			if commentary, ok := data.Commentary.Text.(map[string]any); ok {
-				text, _ = commentary["text"].(string)
+				if text, ok = commentary["text"].(string); !ok {
+					zerolog.Ctx(ctx).Debug().
+						Strs("commentary_keys", shape.Keys(commentary)).
+						Msg("Unexpected commentary text shape")
+				}
 			}
 		}
 		linkPreview.LinkPreview.Description = text
@@ -517,12 +529,18 @@ func (l *LinkedInClient) convertVectorImageToMatrix(ctx context.Context, portal 
 	}, err
 }
 
-func (l *LinkedInClient) convertVideoToMatrix(ctx context.Context, portal *bridgev2.Portal, intent bridgev2.MatrixAPI, video *linkedingo.VideoPlayMetadata) (cmp *bridgev2.ConvertedMessagePart, err error) {
+func (l *LinkedInClient) convertVideoToMatrix(ctx context.Context, portal *bridgev2.Portal, intent bridgev2.MatrixAPI, video *linkedingo.VideoPlayMetadata, raw json.RawMessage) (cmp *bridgev2.ConvertedMessagePart, err error) {
 	if len(video.ProgressiveStreams) == 0 {
+		zerolog.Ctx(ctx).Warn().
+			Strs("render_content_shape", shape.JSON(raw, 4)).
+			Msg("VideoPlayMetadata had no ProgressiveStreams")
 		return nil, fmt.Errorf("VideoPlayMetadata had no ProgressiveStreams")
 	}
 	stream := video.ProgressiveStreams[0]
 	if len(stream.StreamingLocations) == 0 {
+		zerolog.Ctx(ctx).Warn().
+			Strs("render_content_shape", shape.JSON(raw, 4)).
+			Msg("VideoPlayMetadata had no StreamingLocations")
 		return nil, fmt.Errorf("VideoPlayMetadata had no StreamingLocations")
 	}
 
