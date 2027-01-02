@@ -223,6 +223,8 @@ func (l *LinkedInClient) conversationToChatInfo(conv linkedingo.Conversation) (c
 		ci.Members.PowerLevels.Events[event.BeeperDeleteChat] = 0
 		if !conv.GroupChat && hasOtherMember && !otherIsNonMember {
 			ci.Members.PowerLevels.Events[event.BeeperBlockUser] = 0
+		} else {
+			ci.Members.PowerLevels.Events[event.BeeperBlockUser] = replyDisabledSendPL
 		}
 	}
 	for _, participant := range conv.ConversationParticipants {
