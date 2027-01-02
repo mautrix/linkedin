@@ -65,6 +65,7 @@ type PortalMetadata struct {
 	DisabledFeatures []linkedingo.ConversationFeature `json:"disabled_features,omitempty"`
 	Pending          bool                             `json:"pending,omitzero"`
 	SentMessage      bool                             `json:"sent_message,omitzero"`
+	NonMemberDM      bool                             `json:"non_member_dm,omitzero"`
 }
 
 type MessageMetadata struct {
