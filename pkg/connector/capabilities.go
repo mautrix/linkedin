@@ -26,7 +26,6 @@ import (
 	"go.mau.fi/util/jsontime"
 	"go.mau.fi/util/ptr"
 	"maunium.net/go/mautrix/bridgev2"
-	"maunium.net/go/mautrix/bridgev2/database"
 	"maunium.net/go/mautrix/event"
 
 	"go.mau.fi/mautrix-linkedin/pkg/linkedingo"
@@ -51,7 +50,7 @@ func (*LinkedInConnector) GetCapabilities() *bridgev2.NetworkGeneralCapabilities
 }
 
 func (*LinkedInConnector) GetBridgeInfoVersion() (info, capabilities int) {
-	return 1, 13
+	return 1, 14
 }
 
 const MaxTextLength = 8000
@@ -153,6 +152,7 @@ var stateCaps = event.StateFeatureMap{
 }
 
 func (l *LinkedInClient) GetCapabilities(ctx context.Context, portal *bridgev2.Portal) *event.RoomFeatures {
+	canBlock := l.canBlockPortal(portal)
 	caps := &event.RoomFeatures{
 		ID:                  capID(),
 		Formatting:          formattingCaps,
@@ -169,8 +169,8 @@ func (l *LinkedInClient) GetCapabilities(ctx context.Context, portal *bridgev2.P
 		ReadReceipts:        true,
 		TypingNotifications: true,
 		DeleteChat:          true,
-		BlockUser:           portal.RoomType == database.RoomTypeDM,
-		NoUnblock:           portal.RoomType == database.RoomTypeDM,
+		BlockUser:           canBlock,
+		NoUnblock:           canBlock,
 		State:               stateCaps,
 		MemberActions: map[event.MemberAction]event.CapabilitySupportLevel{
 			event.MemberActionInvite: event.CapLevelFullySupported,
@@ -180,7 +180,7 @@ func (l *LinkedInClient) GetCapabilities(ctx context.Context, portal *bridgev2.P
 			AcceptWithMessage: event.CapLevelFullySupported,
 		},
 	}
-	if portal.RoomType == database.RoomTypeDM {
+	if canBlock {
 		caps.ID += "+dm"
 	}
 	for _, feature := range portal.Metadata.(*PortalMetadata).DisabledFeatures {

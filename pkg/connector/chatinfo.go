@@ -165,6 +165,40 @@ func (l *LinkedInClient) conversationToChatInfo(conv linkedingo.Conversation) (c
 		})
 	}
 
+	var hasOtherParticipantType, hasOtherMember, otherIsNonMember bool
+	if !conv.GroupChat {
+		for _, participant := range conv.ConversationParticipants {
+			id := networkid.UserID(participant.EntityURN.ID())
+			if id == l.userID {
+				continue
+			}
+			pt := participant.ParticipantType
+			if pt.Member != nil {
+				hasOtherParticipantType = true
+				hasOtherMember = l.main.ValidateUserID(id)
+			} else if pt.Organization != nil || pt.Custom != nil || pt.Agent != nil {
+				hasOtherParticipantType = true
+				otherIsNonMember = true
+				break
+			} else if l.main.ValidateUserID(id) {
+				hasOtherMember = true
+			} else {
+				otherIsNonMember = true
+				break
+			}
+		}
+	}
+	if hasOtherParticipantType {
+		ci.ExtraUpdates = bridgev2.MergeExtraUpdaters(ci.ExtraUpdates, func(ctx context.Context, portal *bridgev2.Portal) bool {
+			meta := portal.Metadata.(*PortalMetadata)
+			if meta.NonMemberDM == otherIsNonMember {
+				return false
+			}
+			meta.NonMemberDM = otherIsNonMember
+			return true
+		})
+	}
+
 	ci.Members = &bridgev2.ChatMemberList{
 		IsFull:           true,
 		TotalMemberCount: len(conv.ConversationParticipants),
@@ -187,7 +221,9 @@ func (l *LinkedInClient) conversationToChatInfo(conv linkedingo.Conversation) (c
 		ci.Members.PowerLevels.Events[event.EventReaction] = 0
 		ci.Members.PowerLevels.Events[event.EventRedaction] = 0
 		ci.Members.PowerLevels.Events[event.BeeperDeleteChat] = 0
-		ci.Members.PowerLevels.Events[event.BeeperBlockUser] = 0
+		if !conv.GroupChat && hasOtherMember && !otherIsNonMember {
+			ci.Members.PowerLevels.Events[event.BeeperBlockUser] = 0
+		}
 	}
 	for _, participant := range conv.ConversationParticipants {
 		userInChat = userInChat || networkid.UserID(participant.EntityURN.ID()) == l.userID

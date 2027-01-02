@@ -17,11 +17,24 @@ import (
 var _ bridgev2.ChatViewingNetworkAPI = (*LinkedInClient)(nil)
 var _ bridgev2.UserBlockingNetworkAPI = (*LinkedInClient)(nil)
 
+func (l *LinkedInClient) canBlockPortal(portal *bridgev2.Portal) bool {
+	if portal == nil || portal.RoomType != database.RoomTypeDM || portal.OtherUserID == "" || portal.OtherUserID == l.userID {
+		return false
+	}
+	if meta, ok := portal.Metadata.(*PortalMetadata); ok && meta != nil && meta.NonMemberDM {
+		return false
+	}
+	return l.main.ValidateUserID(portal.OtherUserID)
+}
+
 func (l *LinkedInClient) HandleMatrixBlockUser(ctx context.Context, msg *bridgev2.MatrixBlockUser) error {
 	if msg.Portal.RoomType != database.RoomTypeDM {
 		return errors.New("blocking is only supported in DMs")
 	} else if msg.Portal.OtherUserID == l.userID {
 		return errors.New("cannot block yourself")
+	} else if !l.canBlockPortal(msg.Portal) {
+		return bridgev2.WrapErrorInStatus(errors.New("blocking is only supported for LinkedIn members")).
+			WithIsCertain(true).WithErrorAsMessage().WithErrorReason(event.MessageStatusUnsupported).WithStatus(event.MessageStatusFail)
 	} else if msg.Content.ReportSpam {
 		return bridgev2.WrapErrorInStatus(errors.New("spam reporting is not supported")).
 			WithIsCertain(true).WithErrorAsMessage().WithErrorReason(event.MessageStatusUnsupported).WithStatus(event.MessageStatusFail)
@@ -54,7 +67,7 @@ func (l *LinkedInClient) HandleMatrixViewingChat(ctx context.Context, chat *brid
 }
 
 func (l *LinkedInClient) resyncUserBlock(ctx context.Context, portal *bridgev2.Portal, notBefore time.Time) {
-	if portal == nil || portal.RoomType != database.RoomTypeDM || portal.Receiver == "" || portal.Receiver != l.userLogin.ID || portal.OtherUserID == "" || portal.OtherUserID == l.userID || !l.IsLoggedIn() {
+	if !l.canBlockPortal(portal) || portal.Receiver == "" || portal.Receiver != l.userLogin.ID || !l.IsLoggedIn() {
 		return
 	}
 	go l.syncUserBlock(context.WithoutCancel(ctx), portal, notBefore)
